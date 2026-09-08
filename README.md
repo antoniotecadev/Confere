@@ -15,8 +15,6 @@
 
 🌐 **[Visita a Landing Page Oficial](https://confere-landing-page.vercel.app/)** | 📱 **[Baixa na Play Store](#)** (em breve)
 
----
-
 </div>
 
 ---
