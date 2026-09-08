@@ -526,17 +526,18 @@ Contribuições são bem-vindas! 🎉
 
 ---
 
-<!-- 
-## 📄 Licença
+## 📄 Licença / Termos de Uso
 
-Este projecto está licenciado sob a **MIT License** - vê o ficheiro [LICENSE](LICENSE) para detalhes.
--->
+**Copyright © 2026 por António Teca. Todos os direitos reservados.**
 
-## 📄 Direitos Autorais
+Este projecto **Confere - CC42** é estritamente proprietário e de propriedade exclusiva do autor.
 
-**© 2026 Antonio Teca. Todos os direitos reservados.**
+### 🚫 Restrições Absolutas:
+- ❌ **Uso Comercial e Não-Comercial Proibido**: Ninguém está autorizado a utilizar este software.
+- ❌ **Partilha e Redistribuição Proibidas**: É expressamente proibido copiar ou distribuir este código fora deste repositório.
+- ❌ **Sem Derivações**: Não é permitida a criação de obras derivadas, modificações ou adaptações.
 
-Este software é proprietário e confidencial. Uso não autorizado, cópia, modificação ou distribuição é estritamente proibido.
+*Este repositório destina-se única e exclusivamente à exibição de portfólio pessoal.*
 
 ---
 
