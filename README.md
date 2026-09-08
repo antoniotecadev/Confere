@@ -524,8 +524,6 @@ Contribuições são bem-vindas! 🎉
 - 🚀 Optimização de performance
 -->
 
----
-
 ## 📄 Licença / Termos de Uso
 
 **Copyright © 2026 por António Teca. Todos os direitos reservados.**
