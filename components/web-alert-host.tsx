@@ -1,13 +1,19 @@
 import { useSyncExternalStore } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View, type AlertButton } from 'react-native';
 
+import type { Theme } from '@/constants/theme';
+import { useThemedStyles } from '@/hooks/use-theme';
 import { dismissWebAlert, getWebAlerts, subscribeWebAlerts } from '@/utils/web-alert';
 
 const EMPTY: never[] = [];
 
-/** Mostra, um de cada vez, os alertas pedidos via `Alert.alert` na versão web. */
+/**
+ * Mostra, um de cada vez, os alertas pedidos via `Alert.alert` na versão web.
+ * Reservado a confirmações (sobretudo destrutivas); mensagens de sucesso usam `showToast`.
+ */
 export function WebAlertHost() {
   const queue = useSyncExternalStore(subscribeWebAlerts, getWebAlerts, () => EMPTY);
+  const styles = useThemedStyles(makeStyles);
   const current = queue[0];
   if (!current) return null;
 
@@ -26,36 +32,48 @@ export function WebAlertHost() {
     }
   };
 
-  const stacked = current.buttons.length > 2;
+  // Com 3 ou mais botões (ou textos longos), ficam empilhados a toda a largura
+  const stacked =
+    current.buttons.length > 2 || current.buttons.some((button) => (button.text ?? '').length > 14);
 
   return (
     <Modal transparent visible animationType="fade" onRequestClose={dismiss}>
-      <Pressable style={styles.backdrop} onPress={dismiss}>
+      <Pressable style={styles.backdrop} onPress={dismiss} accessibilityLabel="Fechar">
         <Pressable style={styles.dialog} onPress={() => {}} accessibilityRole="alert">
           <Text style={styles.title}>{current.title}</Text>
           {current.message ? <Text style={styles.message}>{current.message}</Text> : null}
           <View style={[styles.buttons, stacked && styles.buttonsStacked]}>
-            {current.buttons.map((button, index) => (
-              <Pressable
-                key={`${button.text}-${index}`}
-                onPress={() => press(button)}
-                style={({ hovered }: { hovered?: boolean }) => [
-                  styles.button,
-                  stacked && styles.buttonStacked,
-                  hovered && styles.buttonHovered,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.buttonText,
-                    button.style === 'cancel' && styles.buttonTextCancel,
-                    button.style === 'destructive' && styles.buttonTextDestructive,
+            {current.buttons.map((button, index) => {
+              const destructive = button.style === 'destructive';
+              const cancel = button.style === 'cancel';
+              // O botão principal é o último que não é "cancelar" (convenção do iOS/Android)
+              const primary = !cancel && !destructive && index === current.buttons.length - 1;
+              return (
+                <Pressable
+                  key={`${button.text}-${index}`}
+                  onPress={() => press(button)}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.button,
+                    !stacked && styles.buttonInline,
+                    primary && styles.buttonPrimary,
+                    destructive && styles.buttonDestructive,
+                    pressed && styles.buttonPressed,
                   ]}
                 >
-                  {button.text ?? 'OK'}
-                </Text>
-              </Pressable>
-            ))}
+                  <Text
+                    style={[
+                      styles.buttonText,
+                      primary && styles.buttonTextPrimary,
+                      destructive && styles.buttonTextPrimary,
+                    ]}
+                    numberOfLines={2}
+                  >
+                    {button.text ?? 'OK'}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </Pressable>
       </Pressable>
@@ -63,31 +81,40 @@ export function WebAlertHost() {
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  dialog: {
-    width: '100%',
-    maxWidth: 360,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 14,
-    paddingTop: 20,
-    paddingHorizontal: 20,
-    paddingBottom: 8,
-  },
-  title: { fontSize: 18, fontWeight: '700', color: '#212121', marginBottom: 8 },
-  message: { fontSize: 15, lineHeight: 21, color: '#424242', marginBottom: 12 },
-  buttons: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap' },
-  buttonsStacked: { flexDirection: 'column', alignItems: 'stretch' },
-  button: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 8 },
-  buttonStacked: { alignItems: 'flex-end' },
-  buttonHovered: { backgroundColor: '#F2F2F2' },
-  buttonText: { fontSize: 15, fontWeight: '600', color: '#2196F3' },
-  buttonTextCancel: { color: '#616161' },
-  buttonTextDestructive: { color: '#D32F2F' },
-});
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: t.colors.overlay,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: t.space.xl,
+    },
+    dialog: {
+      width: '100%',
+      maxWidth: 380,
+      backgroundColor: t.colors.surface,
+      borderRadius: t.radius.xl,
+      padding: t.space.xl,
+      gap: t.space.xs,
+      ...t.shadow.raised,
+    },
+    title: { ...t.type.subtitle, color: t.colors.text },
+    message: { ...t.type.body, color: t.colors.textMuted },
+    buttons: { flexDirection: 'row', gap: t.space.xs, marginTop: t.space.md },
+    buttonsStacked: { flexDirection: 'column-reverse' },
+    button: {
+      minHeight: t.size.touch + 4,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: t.space.md,
+      borderRadius: t.radius.md,
+      backgroundColor: t.colors.surfaceMuted,
+    },
+    buttonInline: { flex: 1 },
+    buttonPrimary: { backgroundColor: t.colors.primary },
+    buttonDestructive: { backgroundColor: t.colors.danger },
+    buttonPressed: { opacity: 0.8 },
+    buttonText: { ...t.type.bodyStrong, color: t.colors.text, textAlign: 'center' },
+    buttonTextPrimary: { color: t.colors.onPrimary },
+  });

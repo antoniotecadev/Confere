@@ -7,6 +7,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
 import { PaywallHost } from '@/components/PaywallHost';
+import { ToastHost } from '@/components/ui/ToastHost';
 import { WebAlertHost } from '@/components/web-alert-host';
 import { AudioFeedbackProvider } from '@/context/AudioFeedbackProvider';
 import { useTheme } from '@/hooks/use-theme';
@@ -66,6 +67,7 @@ export default function RootLayout() {
           />
           <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
           <PaywallHost />
+          <ToastHost />
           {Platform.OS === 'web' && <WebAlertHost />}
         </ThemeProvider>
       </AudioFeedbackProvider>
