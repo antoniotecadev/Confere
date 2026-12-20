@@ -7,7 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
-  ViewToken,
+  ListViewToken,
   useWindowDimensions,
 } from "react-native";
 
@@ -56,7 +56,7 @@ export default function OnboardingScreen() {
   const { height: SCREEN_HEIGHT } = useWindowDimensions();
 
   const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ViewToken[] }) => {
+    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
       if (viewableItems.length > 0) {
         setCurrentIndex(viewableItems[0].index ?? 0);
       }

@@ -38,7 +38,6 @@
     "plugins": [
       "expo-router",
       "./plugins/withDisableLintVital",
-      "./plugins/withGoogleServices",
       [
         "expo-splash-screen",
         {
@@ -84,7 +83,7 @@
           "color": "#2196F3",
           "defaultChannel": "confere_reminders",
           "sounds": [
-            "./assets/sounds/confere-notification.wav"
+            "./assets/sounds/confere_notification.wav"
           ]
         }
       ],

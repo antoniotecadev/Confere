@@ -233,7 +233,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   backgroundCircles: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   circle: {
     position: 'absolute',

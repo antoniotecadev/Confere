@@ -294,7 +294,7 @@ export default function AdminAuditScreen() {
               <Text style={styles.allLoadedText}>
                 ✔ Todos os {allEntries.length} registos carregados
               </Text>
-            ) : null
+            ) : undefined
           )
         }
         ListEmptyComponent={

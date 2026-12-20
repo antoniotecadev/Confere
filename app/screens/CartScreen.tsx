@@ -5,6 +5,7 @@ import { Cart, CartItem, CartsStorage } from '@/utils/carts-storage';
 import { parsePrice } from '@/utils/price';
 import { getSupermarketLogo, supermarkets } from '@/utils/supermarkets';
 import { Ionicons } from '@expo/vector-icons';
+import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
@@ -256,10 +257,9 @@ export default function CartScreen() {
           // Deletar foto física se existir
           if (itemToRemove?.imageUri) {
             try {
-              const FileSystem = require('expo-file-system');
-              const fileInfo = await FileSystem.getInfoAsync(itemToRemove.imageUri);
-              if (fileInfo.exists) {
-                await FileSystem.deleteAsync(itemToRemove.imageUri, { idempotent: true });
+              const photo = new File(itemToRemove.imageUri);
+              if (photo.exists) {
+                photo.delete();
               }
             } catch (error) {
               console.warn('Erro ao deletar foto:', error);
@@ -548,7 +548,7 @@ export default function CartScreen() {
     <View style={styles.emptyState}>
       <Text style={styles.emptyIcon}>🛒</Text>
       <Text style={styles.emptyText}>Nenhum produto adicionado</Text>
-      <Text style={styles.emptySubtext}>Toca em "Adicionar Produto" para começar</Text>
+      <Text style={styles.emptySubtext}>Toca em “Adicionar Produto” para começar</Text>
     </View>
   );
 

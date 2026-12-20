@@ -410,7 +410,7 @@ export default function ShoppingListScreen() {
                   </Text>
                 </Pressable>
               </View>
-            ) : null
+            ) : undefined
           }
         />
       )}

@@ -454,7 +454,7 @@ export default function AdminPaymentsScreen() {
                             <Text style={styles.allLoadedText}>
                                 ✔ Todos os {allPayments.length} pagamentos carregados
                             </Text>
-                        ) : null
+                        ) : undefined
                     )
                 }
                 ListEmptyComponent={

@@ -367,7 +367,7 @@ export default function AdminMessagesScreen() {
               <Text style={styles.allLoadedText}>
                 ✔ Todas as {allMessages.length} mensagens carregadas
               </Text>
-            ) : null
+            ) : undefined
           )
         }
         ListEmptyComponent={

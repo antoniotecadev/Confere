@@ -11,7 +11,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import LineChart from 'react-native-chart-kit/dist/line-chart';
+import { LineChart } from 'react-native-chart-kit';
 
 type PeriodType = 'daily' | 'weekly' | 'monthly' | 'yearly';
 

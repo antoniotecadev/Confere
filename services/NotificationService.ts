@@ -67,17 +67,19 @@ async function ensureAndroidChannel() {
   if (Platform.OS !== 'android') return;
   await Notifications.setNotificationChannelAsync('confere_reminders', {
     name: 'Lembretes de Compras',
+    // eslint-disable-next-line import/namespace -- falso positivo: exportado via `export *` em expo-notifications
     importance: Notifications.AndroidImportance.DEFAULT,
     vibrationPattern: [0, 250, 250, 250],
     lightColor: '#2196F3',
-    sound: 'confere-notification.wav',
+    sound: 'confere_notification.wav',
   });
 
   await Notifications.setNotificationChannelAsync('push-messages', {
     name: 'Notificações de Mensagens',
+    // eslint-disable-next-line import/namespace -- falso positivo: exportado via `export *` em expo-notifications
     importance: Notifications.AndroidImportance.HIGH,
     lightColor: '#2196F3',
-    sound: 'confere-notification.wav',
+    sound: 'confere_notification.wav',
   });
 }
 
@@ -107,7 +109,7 @@ async function scheduleAll() {
     content: {
       title: MESSAGES.FRIDAY.title,
       body: MESSAGES.FRIDAY.body,
-      sound: "confere-notification.wav",
+      sound: "confere_notification.wav",
       data: { screen: 'Home' },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 6, hour, minute },
@@ -119,7 +121,7 @@ async function scheduleAll() {
     content: {
       title: MESSAGES.SATURDAY.title,
       body: MESSAGES.SATURDAY.body,
-      sound: "confere-notification.wav",
+      sound: "confere_notification.wav",
       data: { screen: 'Home' },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 7, hour, minute },
@@ -131,7 +133,7 @@ async function scheduleAll() {
     content: {
       title: MESSAGES.SUNDAY.title,
       body: MESSAGES.SUNDAY.body,
-      sound: "confere-notification.wav",
+      sound: "confere_notification.wav",
       data: { screen: 'Home' },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.WEEKLY, weekday: 1, hour, minute },
@@ -143,7 +145,7 @@ async function scheduleAll() {
     content: {
       title: MESSAGES.FIRST.title,
       body: MESSAGES.FIRST.body,
-      sound: "confere-notification.wav",
+      sound: "confere_notification.wav",
       data: { screen: 'Home' },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.MONTHLY, day: 1, hour, minute },
@@ -155,7 +157,7 @@ async function scheduleAll() {
     content: {
       title: MESSAGES.FIFTEENTH.title,
       body: MESSAGES.FIFTEENTH.body,
-      sound: "confere-notification.wav",
+      sound: "confere_notification.wav",
       data: { screen: 'Home' },
     },
     trigger: { type: Notifications.SchedulableTriggerInputTypes.MONTHLY, day: 15, hour, minute },
@@ -242,7 +244,7 @@ export async function sendPushNotification(
         title,
         body,
         data,
-        sound: 'confere-notification.wav',
+        sound: 'confere_notification.wav',
         priority: 'high',
         channelId: 'push-messages',
       }),

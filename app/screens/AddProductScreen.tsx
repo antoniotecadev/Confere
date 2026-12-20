@@ -1501,7 +1501,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   focusOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     justifyContent: "center",
     alignItems: "center",
     pointerEvents: "none",

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import * as FileSystem from 'expo-file-system';
+import { File } from 'expo-file-system';
 
 const CARTS_STORAGE_KEY = '@confere:carts';
 
@@ -95,9 +95,9 @@ export const CartsStorage = {
           if (item.imageUri) {
             try {
               // Verificar se o arquivo existe antes de tentar deletar
-              const fileInfo = await FileSystem.getInfoAsync(item.imageUri);
-              if (fileInfo.exists) {
-                await FileSystem.deleteAsync(item.imageUri, { idempotent: true });
+              const photo = new File(item.imageUri);
+              if (photo.exists) {
+                photo.delete();
                 console.log('Foto eliminada:', item.imageUri);
               }
             } catch (fileError) {
