@@ -1,556 +1,197 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import type { Href } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { Linking, StyleSheet, Text, View } from 'react-native';
+
+import { AppHeader, Button, Card, Chip, ListItem, Screen, SectionHeader, TextField } from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { ContactService } from '@/services/ContactService';
 import { UserService } from '@/services/UserService';
-import Ionicons from '@expo/vector-icons/Ionicons';
-
-import React, { useEffect, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
 import { goBackOr, ROUTES } from '@/utils/routes';
+import { showToast } from '@/utils/toast';
+
+// `value` é o que fica guardado e aparece no painel de administração: não mudar
+const SUBJECTS = [
+  { value: '🔄 Transferir Premium', label: 'Mudei de telemóvel' },
+  { value: '💎 Dúvida sobre Premium', label: 'Dúvida sobre o Premium' },
+  { value: '💳 Problema com Pagamento', label: 'Problema com o pagamento' },
+  { value: '🐛 Reportar Bug', label: 'Algo não funciona' },
+  { value: '💡 Sugestão', label: 'Sugestão' },
+  { value: '❓ Outra Dúvida', label: 'Outra dúvida' },
+];
+
+const SUPPORT_EMAIL = 'antonioteca@hotmail.com';
+const MAX_LENGTH = ContactService.getMaxMessageLength();
+
+type Errors = { whatsapp?: string; subject?: string; message?: string };
+
+function validate(whatsapp: string, subject: string, message: string): Errors {
+  const errors: Errors = {};
+  const number = whatsapp.replace(/[\s\-()]/g, '');
+  if (!number) errors.whatsapp = 'Escreve o teu número de WhatsApp.';
+  else if (!/^2449\d{8}$/.test(number)) errors.whatsapp = 'Número inválido. Escreve 244 seguido dos 9 dígitos.';
+  if (!subject) errors.subject = 'Escolhe o assunto.';
+  if (!message.trim()) errors.message = 'Escreve a tua mensagem.';
+  return errors;
+}
 
 export default function ContactScreen() {
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
   const [userId, setUserId] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
-
-  const MAX_LENGTH = ContactService.getMaxMessageLength();
+  const [errors, setErrors] = useState<Errors>({});
+  const [isSending, setIsSending] = useState(false);
+  const [isOpeningWhatsApp, setIsOpeningWhatsApp] = useState(false);
 
   useEffect(() => {
-    loadUserId();
+    UserService.getUserId().then(setUserId);
   }, []);
 
-  const loadUserId = async () => {
-    const id = await UserService.getUserId();
-    setUserId(id);
+  const checkForm = () => {
+    const found = validate(whatsappNumber, subject, message);
+    setErrors(found);
+    return Object.keys(found).length === 0;
   };
 
   const handleSendMessage = async () => {
-    // Validações
-    if (!whatsappNumber.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, insira o seu número de WhatsApp.');
-      return;
-    }
-
-    if (!subject.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, selecione o assunto.');
-      return;
-    }
-
-    if (!message.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, escreva a sua mensagem.');
-      return;
-    }
-
-    setIsLoading(true);
-
+    if (!checkForm()) return;
+    setIsSending(true);
     try {
-      const result = await ContactService.sendContactMessage(
-        whatsappNumber,
-        message,
-        subject
-      );
-
+      const result = await ContactService.sendContactMessage(whatsappNumber, message, subject);
       if (result.success) {
-        Alert.alert(
-          'Mensagem Enviada! ✅',
-          'Recebemos a sua mensagem e responderemos em breve através do WhatsApp.\n\nObrigado por entrar em contato!',
-          [
-            {
-              text: 'OK',
-              onPress: () => goBackOr(ROUTES.more),
-            },
-          ]
-        );
+        showToast('Mensagem enviada. Vamos responder pelo WhatsApp.', { tone: 'success' });
+        goBackOr(ROUTES.more as Href);
       } else {
-        Alert.alert('Erro', result.message);
+        showToast(result.message, { tone: 'danger' });
       }
-    } catch (error) {
-      Alert.alert('Erro', 'Não foi possível enviar a mensagem. Tente novamente.');
+    } catch {
+      showToast('Não foi possível enviar a mensagem. Tenta outra vez.', { tone: 'danger' });
     } finally {
-      setIsLoading(false);
+      setIsSending(false);
     }
   };
 
   const handleSendToWhatsApp = async () => {
-    // Validações
-    if (!whatsappNumber.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, insira o seu número de WhatsApp.');
-      return;
-    }
-
-    if (!subject.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, selecione o assunto.');
-      return;
-    }
-
-    if (!message.trim()) {
-      Alert.alert('Campo Obrigatório', 'Por favor, escreva a sua mensagem.');
-      return;
-    }
-
-    setIsSendingWhatsApp(true);
-
+    if (isOpeningWhatsApp || !checkForm()) return;
+    setIsOpeningWhatsApp(true);
     try {
-      const opened = await ContactService.openWhatsAppSupport(
-        whatsappNumber,
-        message,
-        subject
-      );
-
-      if (!opened) {
-        Alert.alert(
-          'WhatsApp não disponível',
-          'Não foi possível abrir o WhatsApp. Verifique se o aplicativo está instalado.'
-        );
-      }
-    } catch (error) {
-      Alert.alert('Erro', 'Não foi possível abrir o WhatsApp.');
+      const opened = await ContactService.openWhatsAppSupport(whatsappNumber, message, subject);
+      if (!opened) showToast('Não foi possível abrir o WhatsApp. Confirma se está instalado.', { tone: 'danger' });
+    } catch {
+      showToast('Não foi possível abrir o WhatsApp.', { tone: 'danger' });
     } finally {
-      setIsSendingWhatsApp(false);
+      setIsOpeningWhatsApp(false);
     }
   };
 
-  const subjects = [
-    { value: '🔄 Transferir Premium', label: '🔄 Transferir Premium (Mudei de Telemóvel)' },
-    { value: '💎 Dúvida sobre Premium', label: '💎 Dúvida sobre Premium' },
-    { value: '💳 Problema com Pagamento', label: '💳 Problema com Pagamento' },
-    { value: '🐛 Reportar Bug', label: '🐛 Reportar Bug/Erro' },
-    { value: '💡 Sugestão', label: '💡 Sugestão de Melhoria' },
-    { value: '❓ Outra Dúvida', label: '❓ Outra Dúvida' },
-  ];
-
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}>
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}>
-        {/* Header */}
-        <View style={styles.header}>
-          <View style={styles.headerContent}>
-            <Ionicons name="chatbubbles" size={48} color="#2196F3" />
-            <Text style={styles.headerTitle}>Fala Connosco</Text>
-            <Text style={styles.headerSubtitle}>
-              Estamos aqui para ajudar! Envie a sua mensagem e responderemos em breve.
-            </Text>
-          </View>
-        </View>
+    <Screen
+      header={<AppHeader title="Ajuda e contacto" back backFallback={ROUTES.more as Href} />}
+      footer={<Button title="Enviar mensagem" icon="send" onPress={handleSendMessage} loading={isSending} />}
+    >
+      <Text style={styles.intro}>Escreve-nos e respondemos pelo WhatsApp o mais depressa possível.</Text>
 
-        {/* Info Cards */}
-        <View style={styles.infoCard}>
-          <Ionicons name="information-circle" size={24} color="#2196F3" />
-          <Text style={styles.infoText}>
-            Use este formulário para entrar em contacto connosco. Responderemos o mais rápido possível através do WhatsApp.
-          </Text>
-        </View>
+      <TextField
+        label="O teu ID"
+        value={userId}
+        editable={false}
+        icon="lock-closed-outline"
+        helper="Este ID identifica a tua conta. Não precisas de o mudar."
+      />
 
-        {/* Form */}
-        <View style={styles.formContainer}>
-          {/* User ID (read-only) */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Seu ID <Text style={styles.required}>*</Text>
-            </Text>
-            <View style={styles.idContainer}>
-              <TextInput
-                style={styles.idInput}
-                value={userId}
-                editable={false}
-                selectTextOnFocus={false}
-              />
-              <View style={styles.idBadge}>
-                <Ionicons name="lock-closed" size={16} color="#666666" />
-              </View>
-            </View>
-            <Text style={styles.hint}>Este ID identifica a sua conta</Text>
-          </View>
+      <TextField
+        label="O teu WhatsApp"
+        placeholder="244912345678"
+        value={whatsappNumber}
+        onChangeText={(text) => {
+          setWhatsappNumber(text);
+          if (errors.whatsapp) setErrors((prev) => ({ ...prev, whatsapp: undefined }));
+        }}
+        keyboardType="phone-pad"
+        inputMode="tel"
+        autoComplete="tel"
+        maxLength={12}
+        icon="logo-whatsapp"
+        helper="244 seguido dos 9 dígitos do teu número"
+        error={errors.whatsapp}
+      />
 
-          {/* WhatsApp Number */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Seu WhatsApp <Text style={styles.required}>*</Text>
-            </Text>
-            <View style={styles.inputWrapper}>
-              <Ionicons name="logo-whatsapp" size={20} color="#25D366" style={styles.inputIcon} />
-              <TextInput
-                style={styles.input}
-                placeholder="244912345678"
-                placeholderTextColor="#999999"
-                value={whatsappNumber}
-                onChangeText={setWhatsappNumber}
-                keyboardType="phone-pad"
-                maxLength={12}
-              />
-            </View>
-            <Text style={styles.hint}>
-              Formato: 244 + 9 dígitos (ex: 244912345678)
-            </Text>
-          </View>
-
-          {/* Subject */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Assunto <Text style={styles.required}>*</Text>
-            </Text>
-            <View style={styles.subjectContainer}>
-              {subjects.map((item) => (
-                <Pressable
-                  key={item.value}
-                  style={[
-                    styles.subjectChip,
-                    subject === item.value && styles.subjectChipSelected,
-                  ]}
-                  onPress={() => setSubject(item.value)}>
-                  <Text
-                    style={[
-                      styles.subjectChipText,
-                      subject === item.value && styles.subjectChipTextSelected,
-                    ]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
-          {/* Message */}
-          <View style={styles.inputGroup}>
-            <Text style={styles.label}>
-              Mensagem <Text style={styles.required}>*</Text>
-            </Text>
-            <TextInput
-              style={styles.textArea}
-              placeholder="Descreva a sua situação ou dúvida..."
-              placeholderTextColor="#999999"
-              value={message}
-              onChangeText={setMessage}
-              multiline
-              numberOfLines={6}
-              maxLength={MAX_LENGTH}
-              textAlignVertical="top"
+      <View style={styles.group}>
+        <Text style={styles.label}>Assunto</Text>
+        <View style={styles.chips}>
+          {SUBJECTS.map((item) => (
+            <Chip
+              key={item.value}
+              label={item.label}
+              selected={subject === item.value}
+              onPress={() => {
+                setSubject(item.value);
+                if (errors.subject) setErrors((prev) => ({ ...prev, subject: undefined }));
+              }}
             />
-            <View style={styles.characterCount}>
-              <Text
-                style={[
-                  styles.characterCountText,
-                  message.length >= MAX_LENGTH && styles.characterCountTextMax,
-                ]}>
-                {message.length} / {MAX_LENGTH}
-              </Text>
-            </View>
-          </View>
-
-          {/* Action Buttons */}
-          <View style={styles.buttonContainer}>
-            {/* Send to Firebase (Primary) */}
-            <Pressable
-              style={[styles.primaryButton, isLoading && styles.buttonDisabled]}
-              onPress={handleSendMessage}
-              disabled={isLoading}>
-              {isLoading ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="send" size={20} color="#FFFFFF" style={styles.buttonIcon} />
-                  <Text style={styles.primaryButtonText}>Enviar Mensagem</Text>
-                </>
-              )}
-            </Pressable>
-
-            {/* Send to WhatsApp (Secondary) */}
-            <Pressable
-              style={[styles.secondaryButton, isSendingWhatsApp && styles.buttonDisabled]}
-              onPress={handleSendToWhatsApp}
-              disabled={isSendingWhatsApp}>
-              {isSendingWhatsApp ? (
-                <ActivityIndicator color="#25D366" />
-              ) : (
-                <>
-                  <Ionicons
-                    name="logo-whatsapp"
-                    size={20}
-                    color="#25D366"
-                    style={styles.buttonIcon}
-                  />
-                  <Text style={styles.secondaryButtonText}>Enviar via WhatsApp</Text>
-                </>
-              )}
-            </Pressable>
-          </View>
-
-          {/* Disclaimer */}
-          <View style={styles.disclaimerContainer}>
-            <Ionicons name="shield-checkmark" size={18} color="#4CAF50" />
-            <Text style={styles.disclaimer}>
-              Os seus dados estão seguros. Usaremos apenas para responder à sua solicitação.
-            </Text>
-          </View>
+          ))}
         </View>
-      </ScrollView>
-
-      {/* Back Button */}
-      <View style={styles.footer}>
-        <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
-          <Ionicons name="arrow-back" size={20} color="#666666" />
-          <Text style={styles.backButtonText}>Voltar</Text>
-        </Pressable>
+        {errors.subject ? (
+          <View style={styles.errorRow} accessibilityLiveRegion="polite">
+            <Ionicons name="alert-circle" size={16} color={theme.colors.danger} />
+            <Text style={styles.errorText}>{errors.subject}</Text>
+          </View>
+        ) : null}
       </View>
-    </KeyboardAvoidingView>
+
+      <TextField
+        label="Mensagem"
+        placeholder="Explica o que se passa ou a tua dúvida"
+        value={message}
+        onChangeText={(text) => {
+          setMessage(text);
+          if (errors.message) setErrors((prev) => ({ ...prev, message: undefined }));
+        }}
+        multiline
+        numberOfLines={6}
+        textAlignVertical="top"
+        maxLength={MAX_LENGTH}
+        helper={`${message.length} de ${MAX_LENGTH} caracteres`}
+        error={errors.message}
+      />
+
+      <SectionHeader title="Outras formas de falar connosco" />
+      <Card padding="none">
+        <ListItem
+          icon="logo-whatsapp"
+          title={isOpeningWhatsApp ? 'A abrir o WhatsApp…' : 'Enviar pelo WhatsApp'}
+          subtitle="Abre o WhatsApp com esta mensagem"
+          onPress={handleSendToWhatsApp}
+          divider
+        />
+        <ListItem
+          icon="mail-outline"
+          title="Enviar email"
+          subtitle={SUPPORT_EMAIL}
+          onPress={() => Linking.openURL(`mailto:${SUPPORT_EMAIL}`)}
+        />
+      </Card>
+
+      <View style={styles.privacy}>
+        <Ionicons name="shield-checkmark-outline" size={18} color={theme.colors.success} />
+        <Text style={styles.privacyText}>Só usamos os teus dados para te responder.</Text>
+      </View>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingBottom: 20,
-  },
-  header: {
-    backgroundColor: '#FFFFFF',
-    paddingTop: 60,
-    paddingBottom: 30,
-    paddingHorizontal: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-  },
-  headerContent: {
-    alignItems: 'center',
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginTop: 12,
-    marginBottom: 8,
-  },
-  headerSubtitle: {
-    fontSize: 16,
-    color: '#666666',
-    textAlign: 'center',
-    lineHeight: 24,
-  },
-  infoCard: {
-    backgroundColor: '#E3F2FD',
-    margin: 16,
-    padding: 16,
-    borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 14,
-    color: '#1976D2',
-    lineHeight: 20,
-  },
-  formContainer: {
-    backgroundColor: '#FFFFFF',
-    margin: 16,
-    marginTop: 0,
-    padding: 20,
-    borderRadius: 12,
-  },
-  inputGroup: {
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333333',
-    marginBottom: 8,
-  },
-  required: {
-    color: '#F44336',
-  },
-  idContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  idInput: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    fontSize: 14,
-    color: '#666666',
-  },
-  idBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
-    backgroundColor: '#F5F5F5',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  inputWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-  },
-  inputIcon: {
-    marginRight: 8,
-  },
-  input: {
-    flex: 1,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: '#333333',
-  },
-  hint: {
-    fontSize: 12,
-    color: '#999999',
-    marginTop: 4,
-    fontStyle: 'italic',
-  },
-  subjectContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  subjectChip: {
-    backgroundColor: '#F5F5F5',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 20,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  subjectChipSelected: {
-    backgroundColor: '#2196F3',
-    borderColor: '#2196F3',
-  },
-  subjectChipText: {
-    fontSize: 14,
-    color: '#666666',
-  },
-  subjectChipTextSelected: {
-    color: '#FFFFFF',
-    fontWeight: '600',
-  },
-  textArea: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: '#333333',
-    minHeight: 120,
-  },
-  characterCount: {
-    alignItems: 'flex-end',
-    marginTop: 4,
-  },
-  characterCountText: {
-    fontSize: 12,
-    color: '#999999',
-  },
-  characterCountTextMax: {
-    color: '#F44336',
-    fontWeight: '600',
-  },
-  buttonContainer: {
-    gap: 12,
-    marginTop: 8,
-  },
-  primaryButton: {
-    backgroundColor: '#2196F3',
-    borderRadius: 8,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  secondaryButton: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 2,
-    borderColor: '#25D366',
-    borderRadius: 8,
-    paddingVertical: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  buttonDisabled: {
-    opacity: 0.5,
-  },
-  buttonIcon: {
-    marginRight: 4,
-  },
-  primaryButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#FFFFFF',
-  },
-  secondaryButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#25D366',
-  },
-  disclaimerContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 16,
-    padding: 12,
-    backgroundColor: '#F1F8E9',
-    borderRadius: 8,
-  },
-  disclaimer: {
-    flex: 1,
-    fontSize: 12,
-    color: '#558B2F',
-    lineHeight: 18,
-  },
-  footer: {
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-  },
-  backButtonText: {
-    fontSize: 16,
-    color: '#666666',
-  },
-});
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    intro: { ...t.type.body, color: t.colors.textMuted },
+    group: { gap: 6 },
+    label: { ...t.type.caption, fontSize: 15, fontWeight: '600', color: t.colors.text },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: t.space.xs },
+    errorRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+    errorText: { ...t.type.caption, color: t.colors.danger },
+    privacy: { flexDirection: 'row', alignItems: 'center', gap: t.space.xs, justifyContent: 'center' },
+    privacyText: { ...t.type.caption, color: t.colors.textMuted, flexShrink: 1 },
+  });

@@ -1,17 +1,18 @@
 /**
- * 🛡️ Admin Layout — carregado LAZILY (só quando se navega para /admin/*)
+ * Área de administração — carregada só quando se navega para /admin/*.
  *
- * Protege todas as rotas filhas:
- *   - Redireciona para /admin/login se não autenticado
- *   - Mantém sessão em contexto partilhado
+ * Protege todas as rotas filhas (redireciona para /admin/login sem sessão) e partilha a sessão
+ * num contexto. Cada ecrã desenha o seu próprio cabeçalho (AppHeader).
  */
 
 import { AdminAuthService } from '@/services/AdminAuthService';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { User } from 'firebase/auth';
 import React, { createContext, useCallback, useContext, useState } from 'react';
-import { Pressable, Text } from 'react-native';
+
+import { useTheme } from '@/hooks/use-theme';
+import { showToast } from '@/utils/toast';
 
 // ─── Contexto Admin ───────────────────────────────────────────────────────────
 interface AdminContextValue {
@@ -28,8 +29,23 @@ const AdminContext = createContext<AdminContextValue>({
 
 export const useAdmin = () => useContext(AdminContext);
 
+/** Largura máxima do conteúdo: o admin é usado sobretudo em computador/tablet. */
+export const ADMIN_MAX_WIDTH = 960;
+
+/** Copia um valor (ID, número) e confirma com um toast, sem obrigar a tocar em "OK". */
+export async function copyWithToast(text: string, label: string) {
+  try {
+    await Clipboard.setStringAsync(text);
+    showToast(`${label} copiado`, { tone: 'success' });
+  } catch (error) {
+    console.error('Erro ao copiar:', error);
+    showToast(`Não foi possível copiar: ${label.toLowerCase()}`, { tone: 'danger' });
+  }
+}
+
 // ─── Layout ───────────────────────────────────────────────────────────────────
 export default function AdminLayout() {
+  const t = useTheme();
   const [adminUser, setAdminUser] = useState<User | null>(
     AdminAuthService.getCurrentUser()
   );
@@ -58,28 +74,16 @@ export default function AdminLayout() {
     <AdminContext.Provider value={{ adminUser, setAdminUser, logout }}>
       <Stack
         screenOptions={{
-          headerStyle:      { backgroundColor: '#1A237E' },
-          headerTintColor:  '#FFFFFF',
-          headerTitleStyle: { fontWeight: 'bold', fontSize: 16 },
-          headerRight: () => (
-            adminUser ? (
-              <Pressable
-                onPress={logout}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: 12 }}
-              >
-                <Ionicons name="log-out-outline" size={20} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 13 }}>Sair</Text>
-              </Pressable>
-            ) : null
-          ),
+          headerShown: false,
+          contentStyle: { backgroundColor: t.colors.background },
         }}
       >
-        <Stack.Screen name="login"     options={{ title: 'Admin — Acesso', headerRight: () => null }} />
-        <Stack.Screen name="index"     options={{ title: '⚙️  Painel Admin' }} />
-        <Stack.Screen name="users"     options={{ title: '👥  Utilizadores' }} />
-        <Stack.Screen name="payments"  options={{ title: '💳  Pagamentos' }} />
-        <Stack.Screen name="messages"  options={{ title: '💬  Mensagens' }} />
-        <Stack.Screen name="audit"     options={{ title: '📋  Auditoria' }} />
+        <Stack.Screen name="login"    options={{ title: 'Admin — Acesso' }} />
+        <Stack.Screen name="index"    options={{ title: 'Painel Admin' }} />
+        <Stack.Screen name="users"    options={{ title: 'Utilizadores' }} />
+        <Stack.Screen name="payments" options={{ title: 'Pagamentos' }} />
+        <Stack.Screen name="messages" options={{ title: 'Mensagens' }} />
+        <Stack.Screen name="audit"    options={{ title: 'Auditoria' }} />
       </Stack>
     </AdminContext.Provider>
   );

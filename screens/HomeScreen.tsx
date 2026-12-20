@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { AccessBanner } from '@/components/AccessBanner';
@@ -56,6 +56,10 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // Ao sair da apresentação o Início é montado sem receber "focus": carrega também na montagem
+  useEffect(() => {
+    void Promise.resolve().then(load);
+  }, [load]);
   useFocusEffect(
     useCallback(() => {
       void load();

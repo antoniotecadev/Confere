@@ -1,4 +1,5 @@
 import { CartsStorage } from '@/utils/carts-storage';
+import { formatKz } from '@/utils/price';
 
 export interface PriceAlert {
   type: 'great-deal' | 'good-deal' | 'warning' | 'normal';
@@ -99,8 +100,8 @@ class PriceAlertServiceClass {
     if (percentage <= -20) {
       return {
         type: 'great-deal',
-        title: `💎 SUPER PROMOÇÃO no ${supermarketName}!`,
-        message: `Este produto está ${absPercentage}% mais barato que o normal!\n\nPreço normal: ${Math.round(averagePrice).toLocaleString('pt-AO')} Kz\nVocê economiza: ${savings.toLocaleString('pt-AO')} Kz\n\n💡 Ótimo momento para comprar mais unidades!`,
+        title: `Promoção: ${absPercentage}% mais barato`,
+        message: `Costuma custar ${formatKz(Math.round(averagePrice))} no ${supermarketName}. Poupas ${formatKz(savings)} por unidade.`,
         percentage: absPercentage,
         savings,
         averagePrice: Math.round(averagePrice),
@@ -113,8 +114,8 @@ class PriceAlertServiceClass {
     if (percentage <= -10) {
       return {
         type: 'good-deal',
-        title: `🔥 Ótimo Preço no ${supermarketName}!`,
-        message: `Este produto está ${absPercentage}% mais barato que sua média.\n\nPreço normal: ${Math.round(averagePrice).toLocaleString('pt-AO')} Kz\nVocê economiza: ${savings.toLocaleString('pt-AO')} Kz\n\n💡 Bom momento para comprar!`,
+        title: `Bom preço: ${absPercentage}% mais barato`,
+        message: `Costumas pagar ${formatKz(Math.round(averagePrice))} no ${supermarketName}. Poupas ${formatKz(savings)} por unidade.`,
         percentage: absPercentage,
         savings,
         averagePrice: Math.round(averagePrice),
@@ -127,8 +128,8 @@ class PriceAlertServiceClass {
     if (percentage >= 15) {
       return {
         type: 'warning',
-        title: `⚠️ Preço Acima da Média`,
-        message: `Este produto está ${absPercentage}% mais caro que o normal no ${supermarketName}.\n\nSua média: ${Math.round(averagePrice).toLocaleString('pt-AO')} Kz\nMenor preço já pago: ${lowestPrice.toLocaleString('pt-AO')} Kz\n\n💡 Considere aguardar uma promoção.`,
+        title: `Mais caro do que o costume (+${absPercentage}%)`,
+        message: `No ${supermarketName} costumas pagar ${formatKz(Math.round(averagePrice))}; o mais barato que já pagaste foi ${formatKz(lowestPrice)}.`,
         percentage: absPercentage,
         savings: -savings,
         averagePrice: Math.round(averagePrice),
@@ -140,7 +141,7 @@ class PriceAlertServiceClass {
     // Preço normal (-10% a +15%)
     return {
       type: 'normal',
-      title: 'Preço Normal',
+      title: 'Preço normal',
       message: `Preço dentro da média no ${supermarketName}.`,
       percentage: absPercentage,
       savings: 0,

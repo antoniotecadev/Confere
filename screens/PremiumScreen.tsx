@@ -1,35 +1,44 @@
-import useUtils from '@/hooks/useUtils';
-import { PremiumService } from '@/services/PremiumService';
-import { UserService } from '@/services/UserService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { isOnline } from '@/services/network';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import * as Sharing from 'expo-sharing';
-import React, { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+
 import {
-  ActivityIndicator,
-  Alert,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View
-} from 'react-native';
-import { goBackOr, ROUTES } from '@/utils/routes';
+  AppHeader,
+  Badge,
+  Button,
+  Card,
+  IconButton,
+  ListItem,
+  Screen,
+  SectionHeader,
+  SkeletonList,
+} from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useAccess } from '@/hooks/use-access';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { isOnline } from '@/services/network';
+import { PremiumService, type PremiumStatus } from '@/services/PremiumService';
+import { UserService } from '@/services/UserService';
+import { monthName } from '@/utils/date';
+import { formatKz } from '@/utils/price';
+import { ROUTES } from '@/utils/routes';
+import { showToast } from '@/utils/toast';
+
+type IconName = ComponentProps<typeof Ionicons>['name'];
 
 // ─── Pacotes de subscrição ───────────────────────────────────────────────────
 const PACKAGES = [
   {
     id: 'monthly',
-    label: '1 Mês',
-    months: 1,
+    label: '1 mês',
     durationDays: 30,
     price: 1500,
     originalPrice: 1500,
-    discountPercent: 0,
     badge: null as string | null,
     highlight: false,
     pricePerMonth: 1500,
@@ -37,86 +46,127 @@ const PACKAGES = [
   },
   {
     id: '3months',
-    label: '3 Meses',
-    months: 3,
+    label: '3 meses',
     durationDays: 90,
     price: 3900,
     originalPrice: 4500,
-    discountPercent: 13,
     badge: '-13%',
     highlight: false,
     pricePerMonth: 1300,
-    savingNote: 'Economiza 600 Kz',
+    savingNote: 'Poupas 600 Kz',
   },
   {
     id: '6months',
-    label: '6 Meses',
-    months: 6,
+    label: '6 meses',
     durationDays: 180,
     price: 7500,
     originalPrice: 9000,
-    discountPercent: 17,
-    badge: 'POPULAR',
+    badge: 'Popular',
     highlight: true,
     pricePerMonth: 1250,
-    savingNote: '1 mês GRÁTIS',
+    savingNote: '1 mês grátis',
   },
   {
     id: 'annual',
-    label: '1 Ano',
-    months: 12,
+    label: '1 ano',
     durationDays: 365,
     price: 12000,
     originalPrice: 18000,
-    discountPercent: 33,
-    badge: 'MELHOR VALOR',
+    badge: 'Melhor valor',
     highlight: false,
     pricePerMonth: 1000,
-    savingNote: '4 meses GRÁTIS',
+    savingNote: '4 meses grátis',
   },
 ] as const;
-// ──────────────────────────────────────────────────────────────────────────────
 
-
-const BENEFITS = [
+const BENEFITS: { icon: IconName; text: string }[] = [
   { icon: 'close-circle-outline', text: 'Sem anúncios' },
   { icon: 'infinite-outline', text: 'Comparações e carrinhos ilimitados' },
   { icon: 'notifications-outline', text: 'Alertas de preço personalizados' },
   { icon: 'trending-up-outline', text: 'Histórico e tendências de preço' },
-  { icon: 'share-social-outline', text: 'Partilha avançada via WhatsApp' },
+  { icon: 'share-social-outline', text: 'Partilha avançada pelo WhatsApp' },
   { icon: 'camera-outline', text: 'Armazenamento ilimitado' },
   { icon: 'stats-chart-outline', text: 'Estatísticas e gráficos detalhados' },
-  { icon: 'cloud-upload-outline', text: 'Backup local ou na nuvem' },
+  { icon: 'cloud-upload-outline', text: 'Cópia de segurança no telemóvel ou na nuvem' },
   { icon: 'calculator-outline', text: 'Calculadora inteligente' },
   { icon: 'download-outline', text: 'Exportação de dados' },
-  { icon: 'headset-outline', text: 'Suporte prioritário 24/7' },
-  { icon: 'ellipsis-horizontal-outline', text: 'E muito mais...' }
+  { icon: 'headset-outline', text: 'Apoio prioritário 24/7' },
+  { icon: 'ellipsis-horizontal-outline', text: 'E muito mais' },
 ];
 
 const PAYMENT_REFERENCES = [
-  { nome: '(Unitel Money)', entidade: '00930', referencia: '932359808' },
-  { nome: '(PayPay África)', entidade: '10116', referencia: '932359808' },
+  { nome: 'Unitel Money', entidade: '00930', referencia: '932359808' },
+  { nome: 'PayPay África', entidade: '10116', referencia: '932359808' },
 ] as const;
 
+const SUPPORT_WHATSAPP = '244932359808';
+
+// Acesso escondido ao painel de administração: 7 toques em 4 segundos no ícone
+const SECRET_TAPS = 7;
+const SECRET_WINDOW = 4000; // ms
+
+const formatLongDate = (timestamp: number) => {
+  const date = new Date(timestamp);
+  return `${date.getDate()} de ${monthName(date)} de ${date.getFullYear()}`;
+};
+
+const formatLastSync = (timestamp: number) => {
+  const diff = Date.now() - timestamp;
+  const minutes = Math.floor(diff / 60000);
+  const hours = Math.floor(diff / 3600000);
+  const days = Math.floor(diff / 86400000);
+  if (minutes < 1) return 'agora mesmo';
+  if (minutes < 60) return `há ${minutes} min`;
+  if (hours < 24) return `há ${hours} h`;
+  return days === 1 ? 'há 1 dia' : `há ${days} dias`;
+};
+
+const receiptMessage = (plan: string, price: number) =>
+  `*Comprovativo de pagamento — Confere*\n\n` +
+  `Plano: ${plan}\n` +
+  `Valor: ${formatKz(price)}\n` +
+  `Data: ${formatLongDate(Date.now())}\n\n` +
+  `_(A imagem do comprovativo segue em anexo)_`;
+
+const EMPTY_STATUS: PremiumStatus = { isPremium: false, expiresAt: null, paymentMethod: null, status: null, lastSync: 0 };
+
+/** Estado Premium (do servidor, ou o último guardado se não houver internet) e o ID do utilizador. */
+async function loadPremium(): Promise<{ id: string | null; status: PremiumStatus | null; online: boolean }> {
+  try {
+    const [online, id, status] = await Promise.all([
+      isOnline(),
+      UserService.getUserId(),
+      PremiumService.getPremiumStatus(),
+    ]);
+    return { id, status, online };
+  } catch (error) {
+    console.error('Erro ao carregar o estado Premium:', error);
+    return { id: null, status: null, online: true };
+  }
+}
+
+async function copyText(text: string, what: string) {
+  try {
+    await Clipboard.setStringAsync(text);
+    showToast(`${what} copiado`, { tone: 'success' });
+  } catch {
+    showToast(`Não foi possível copiar ${what.toLowerCase()}.`, { tone: 'danger' });
+  }
+}
+
 export default function PremiumScreen() {
-  const router = useRouter();
-  const { copyToClipboard } = useUtils();
-  const [isPremium, setIsPremium] = useState(false);
-  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const access = useAccess();
+  const [premium, setPremium] = useState<PremiumStatus | null>(null);
   const [userId, setUserId] = useState('');
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [status, setStatus] = useState<'pending' | 'approved' | 'rejected' | 'expired' | 'inactive' | null>(null);
-  const [lastSync, setLastSync] = useState<number>(0);
   const [selectedPackageId, setSelectedPackageId] = useState<string>('monthly');
 
-  // ── Trigger secreto para o admin (7 toques em 4 segundos no ícone) ──────────
-  const secretTapCount = React.useRef(0);
-  const secretTapTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const SECRET_TAPS = 7;
-  const SECRET_WINDOW = 4000; // ms
+  const secretTapCount = useRef(0);
+  const secretTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleSecretTap = () => {
     secretTapCount.current += 1;
@@ -129,129 +179,73 @@ export default function PremiumScreen() {
     if (secretTapCount.current >= SECRET_TAPS) {
       secretTapCount.current = 0;
       clearTimeout(secretTapTimer.current!);
-      router.push(ROUTES.adminLogin);
+      router.push(ROUTES.adminLogin as Href);
     }
   };
 
-  const selectedPackage = PACKAGES.find(p => p.id === selectedPackageId) ?? PACKAGES[0];
+  const selectedPackage = PACKAGES.find((p) => p.id === selectedPackageId) ?? PACKAGES[0];
 
-  const selectedAmount = `${selectedPackage.price.toLocaleString('pt-AO')},00 Kz`;
+  const loadPremiumStatus = useCallback(({ silent = false } = {}) => {
+    loadPremium().then(({ id, status, online }) => {
+      setPremium((current) => status ?? current ?? EMPTY_STATUS);
+      if (id) setUserId(id);
+      if (!online && !silent) showToast('Sem internet: estás a ver o último estado guardado.');
+    });
+  }, []);
 
   useEffect(() => {
     loadPremiumStatus();
-  }, []);
-
-  const loadPremiumStatus = async () => {
-    try {
-      const online = await isOnline();
-      const id = await UserService.getUserId();
-
-      const premiumStatus = await PremiumService.getPremiumStatus();
-      setIsPremium(premiumStatus.isPremium);
-      setExpiresAt(premiumStatus.expiresAt);
-      setStatus(premiumStatus.status);
-      setLastSync(premiumStatus.lastSync || 0);
-      setUserId(id);
-      if (!online) {
-        Alert.alert('Sem internet', 'Estás a ver o último estado guardado. Liga-te à internet para o atualizar.');
-      }
-    } catch (error) {
-      console.error('Erro ao carregar status Premium:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [loadPremiumStatus]);
 
   const handleSyncStatus = async () => {
     setIsSyncing(true);
     try {
-      const premiumStatus = await PremiumService.syncStatus();
-
-      setIsPremium(premiumStatus.isPremium);
-      setExpiresAt(premiumStatus.expiresAt);
-      setStatus(premiumStatus.status);
-      setLastSync(premiumStatus.lastSync || Date.now());
-
-      Alert.alert('✅ Sincronizado', 'Estado Premium actualizado com sucesso!');
-    } catch (error) {
-      Alert.alert('⚠️ Erro', 'Não foi possível sincronizar. Verifica a tua conexão e tenta novamente.');
+      const status = await PremiumService.syncStatus();
+      setPremium({ ...status, lastSync: status.lastSync || Date.now() });
+      showToast('Estado atualizado', { tone: 'success' });
+    } catch {
+      showToast('Não foi possível atualizar. Confirma a ligação à internet e tenta outra vez.', { tone: 'danger' });
     } finally {
       setIsSyncing(false);
     }
   };
 
-  const handlePickReceipt = () => {
-    Alert.alert(
-      'Comprovativo',
-      'Como queres adicionar o comprovativo?',
-      [
-        {
-          text: '📷 Câmara',
-          onPress: async () => {
-            const { status } = await ImagePicker.requestCameraPermissionsAsync();
-            if (status !== 'granted') {
-              Alert.alert('Permissão Negada', 'Precisamos de acesso à câmara para tirar a foto.');
-              return;
-            }
-            const result = await ImagePicker.launchCameraAsync({
-              allowsEditing: true,
-              quality: 0.8,
-            });
-            if (!result.canceled) setReceiptUri(result.assets[0].uri);
-          },
-        },
-        {
-          text: '🖼️ Galeria',
-          onPress: async () => {
-            const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-            if (status !== 'granted') {
-              Alert.alert('Permissão Negada', 'Precisamos de acesso à galeria para anexar o comprovativo.');
-              return;
-            }
-            const result = await ImagePicker.launchImageLibraryAsync({
-              mediaTypes: 'images',
-              allowsEditing: true,
-              quality: 0.8,
-            });
-            if (!result.canceled) setReceiptUri(result.assets[0].uri);
-          },
-        },
-        { text: 'Cancelar', style: 'cancel' },
-      ]
-    );
-  };
-
-  const SUPPORT_WHATSAPP = '244932359808';
-
-  const handleSubmitPayment = async () => {
-    if (!receiptUri) {
-      Alert.alert('Comprovativo Necessário', 'Por favor, adiciona o comprovativo de pagamento.');
+  const takePhoto = async () => {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== 'granted') {
+      showToast('Precisamos de acesso à câmara para tirar a foto.', { tone: 'danger' });
       return;
     }
+    const result = await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 0.8 });
+    if (!result.canceled) setReceiptUri(result.assets[0].uri);
+  };
 
+  const pickFromGallery = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      showToast('Precisamos de acesso à galeria para escolher o comprovativo.', { tone: 'danger' });
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: 'images', allowsEditing: true, quality: 0.8 });
+    if (!result.canceled) setReceiptUri(result.assets[0].uri);
+  };
+
+  const handleSubmitPayment = async () => {
+    if (!receiptUri) return;
     setIsSubmitting(true);
 
     try {
-      // 1. Registar no Firebase (sem URL de imagem — entregue via WhatsApp)
+      // 1. Registar no Firebase (sem URL de imagem: a imagem é entregue pelo WhatsApp)
       const result = await PremiumService.submitPayment('', selectedPackage.price, selectedPackage.durationDays);
-
       if (!result.success) {
-        Alert.alert('Aviso', result.message || 'Não foi possível registar o pagamento.');
+        showToast(result.message || 'Não foi possível registar o pagamento.', { tone: 'danger' });
         return;
       }
 
-      // 2. Construir mensagem WhatsApp com detalhes do pagamento
-      const planLabel = selectedPackage.label;
-      const amount = selectedPackage.price.toLocaleString('pt-AO');
-      const dateStr = new Date().toLocaleDateString('pt-AO');
-      const waMessage =
-        `*Comprovativo de Pagamento — Confere* 🛒\n\n` +
-        `💎 Plano: ${planLabel}\n` +
-        `💰 Valor: ${amount} Kz\n` +
-        `📅 Data: ${dateStr}\n\n` +
-        `_(A imagem do comprovativo segue em anexo)_`;
+      // 2. Mensagem para o WhatsApp com os detalhes do pagamento
+      const waMessage = receiptMessage(selectedPackage.label, selectedPackage.price);
 
-      // 3. Abrir WhatsApp com mensagem pré-preenchida
+      // 3. Abrir o WhatsApp com a mensagem já escrita
       const waUrls = [
         `https://wa.me/${SUPPORT_WHATSAPP}?text=${encodeURIComponent(waMessage)}`,
         `whatsapp://send?phone=${SUPPORT_WHATSAPP}&text=${encodeURIComponent(waMessage)}`,
@@ -259,907 +253,392 @@ export default function PremiumScreen() {
 
       let whatsappOpened = false;
       for (const url of waUrls) {
-        const canOpen = await Linking.canOpenURL(url);
-        if (canOpen) {
+        if (await Linking.canOpenURL(url)) {
           await Linking.openURL(url);
           whatsappOpened = true;
           break;
         }
       }
 
-      // 4. Partilhar imagem via sheet nativo (utilizador selecciona WhatsApp)
-      const sharingAvailable = await Sharing.isAvailableAsync();
-      if (sharingAvailable) {
-        await new Promise(res => setTimeout(res, whatsappOpened ? 1200 : 0));
+      // 4. Partilhar a imagem pela folha de partilha do sistema (a pessoa escolhe o WhatsApp)
+      if (await Sharing.isAvailableAsync()) {
+        await new Promise((resolve) => setTimeout(resolve, whatsappOpened ? 1200 : 0));
         await Sharing.shareAsync(receiptUri, {
           mimeType: 'image/jpeg',
           dialogTitle: 'Enviar comprovativo ao Confere',
         });
       }
 
-      Alert.alert(
-        'Pagamento Registado! ✅',
+      showToast(
         whatsappOpened
-          ? 'Os detalhes foram enviados via WhatsApp.\n\nAnexa a imagem do comprovativo na conversa e envia.\n\nVamos validar em até 24 horas.'
-          : 'Pagamento registado!\n\nPartilha a imagem do comprovativo via WhatsApp com o nosso suporte.\n\nVamos validar em até 24 horas.',
-        [{ text: 'OK', onPress: () => null }]
+          ? 'Pagamento registado. Anexa a foto do comprovativo na conversa do WhatsApp e envia.'
+          : 'Pagamento registado. Envia a foto do comprovativo ao nosso apoio pelo WhatsApp.',
+        { tone: 'success', duration: 7000 }
       );
       setReceiptUri(null);
-    } catch (error) {
-      Alert.alert('Erro', 'Ocorreu um erro ao enviar o pagamento.');
+      loadPremiumStatus({ silent: true });
+    } catch {
+      showToast('Não foi possível enviar o pagamento.', { tone: 'danger' });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (isLoading) {
+  const header = <AppHeader title="Premium" back backFallback={ROUTES.more as Href} />;
+
+  if (!premium) {
     return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#4CAF50" />
-        <Text style={styles.loadingText}>Carregando...</Text>
+      <Screen header={header}>
+        <SkeletonList rows={2} />
+        <SkeletonList rows={4} />
+      </Screen>
+    );
+  }
+
+  const isPremium = premium.isPremium;
+  const status = describeStatus(premium, access);
+
+  const step = (number: number, text: string, children?: ReactNode) => (
+    <View style={styles.step}>
+      <View style={styles.stepHead}>
+        <View style={styles.stepNumber}>
+          <Text style={styles.stepNumberText}>{number}</Text>
+        </View>
+        <Text style={styles.stepText}>{text}</Text>
       </View>
-    );
-  }
+      {children ? <View style={styles.stepBody}>{children}</View> : null}
+    </View>
+  );
 
-  // Formatador de tempo para última sincronização
-  const formatLastSync = (timestamp: number) => {
-    const now = Date.now();
-    const diff = now - timestamp;
-    const minutes = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
+  const copyRow = (label: string, value: string, what: string) => (
+    <View style={styles.copyRow}>
+      <View style={styles.copyTexts}>
+        <Text style={styles.fieldLabel}>{label}</Text>
+        <Text style={styles.fieldValue} selectable>
+          {value}
+        </Text>
+      </View>
+      <IconButton icon="copy-outline" label={`Copiar ${what.toLowerCase()}`} variant="tinted" size={20} onPress={() => copyText(value, what)} />
+    </View>
+  );
 
-    if (minutes < 1) return 'Agora mesmo';
-    if (minutes < 60) return `Há ${minutes} min`;
-    if (hours < 24) return `Há ${hours}h`;
-    return `Há ${days}d`;
-  };
-
-  if (isPremium) {
-    const expiryDate = expiresAt ? new Date(expiresAt).toLocaleDateString('pt-AO') : '—';
-
-    return (
-      <ScrollView style={styles.container}>
-        <View style={styles.header}>
-          <Ionicons name="trophy" size={64} color="#FFD700" style={styles.headerIcon} />
-          <Text style={styles.headerTitle}>Você é Premium!</Text>
-          <Text style={styles.headerSubtitle}>Obrigado por apoiar o Confere</Text>
-        </View>
-
-        <View style={styles.card}>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Status:</Text>
-            <View style={styles.badgeContainer}>
-              <Ionicons name="checkmark-circle" size={20} color="#4CAF50" style={styles.badgeIcon} />
-              <Text style={[styles.infoValue, styles.premiumBadge]}>Activo</Text>
-            </View>
+  const references = (withAmount: boolean) =>
+    PAYMENT_REFERENCES.map(({ nome, entidade, referencia }) => (
+      <View key={`${entidade}_${referencia}`} style={styles.reference}>
+        <Text style={styles.referenceTitle}>{nome}</Text>
+        {copyRow('Entidade', entidade, 'Entidade')}
+        {copyRow('Referência', referencia, 'Referência')}
+        {withAmount ? (
+          <View style={styles.copyTexts}>
+            <Text style={styles.fieldLabel}>Valor</Text>
+            <Text style={[styles.fieldValue, styles.amount]}>{formatKz(selectedPackage.price)}</Text>
           </View>
-          <View style={styles.infoRow}>
-            <Text style={styles.infoLabel}>Expira em:</Text>
-            <Text style={styles.infoValue}>{expiryDate}</Text>
-          </View>
-          {lastSync > 0 && (
-            <View style={styles.infoRow}>
-              <Text style={styles.infoLabel}>Última Sincronização:</Text>
-              <Text style={styles.infoValue}>{formatLastSync(lastSync)}</Text>
-            </View>
-          )}
-        </View>
+        ) : null}
+      </View>
+    ));
 
-        <View style={{ marginHorizontal: 16 }}>
-          {/* Uuid Component */}
-          <Uuid userId={userId} copyToClipboard={copyToClipboard} />
-        </View>
+  const idBox = <View style={styles.reference}>{copyRow('O teu ID', userId, 'ID')}</View>;
 
-        <View style={styles.paymentCard}>
-          <View style={styles.paymentTitleContainer}>
-            <Ionicons name="card-outline" size={24} color="#333333" style={styles.paymentIcon} />
-            <Text style={styles.paymentTitle}>Pagamento por Referência</Text>
-          </View>
-
-          {PAYMENT_REFERENCES.map(({ nome, entidade, referencia }) => (
-            <Pressable
-              key={`${entidade}_${referencia}`}
-              style={styles.bankInfo}
-              onPress={() => copyToClipboard(`${entidade} ${referencia}`, 'Referência')}
-            >
-              <Text style={styles.bankLabel}>Entidade: {nome}</Text>
-              <Text style={styles.bankValue}>{entidade}</Text>
-
-              <View style={styles.ibanRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.bankLabel}>Referência:</Text>
-                  <Text style={styles.bankValue}>{referencia}</Text>
-                </View>
-                <Ionicons name="copy-outline" size={20} color="#2196F3" />
-              </View>
-            </Pressable>
-          ))}
-        </View>
-
-        {/* Contact Support Section */}
-        <Pressable
-          style={styles.contactCard}
-          onPress={() => router.push(ROUTES.contact)}>
-          <View style={styles.contactContent}>
-            <Ionicons name="chatbubbles" size={32} color="#2196F3" />
-            <View style={styles.contactTextContainer}>
-              <Text style={styles.contactTitle}>Precisa de Ajuda?</Text>
-              <Text style={styles.contactDescription}>
-                Mudou de telemóvel? Dúvidas sobre o Premium?
-              </Text>
-              <Text style={styles.contactCTA}>👉 Fala Connosco</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={24} color="#2196F3" />
-          </View>
-        </Pressable>
-
-        {/* Botão de Sincronização */}
-        <Pressable
-          style={[styles.syncButton, isSyncing && styles.syncButtonDisabled]}
-          onPress={handleSyncStatus}
-          disabled={isSyncing}
-        >
-          {isSyncing ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : (
-            <Ionicons name="sync-outline" size={20} color="#FFFFFF" />
-          )}
-          <Text style={styles.syncButtonText}>
-            {isSyncing ? 'A sincronizar...' : 'Sincronizar Estado'}
-          </Text>
-        </Pressable>
-
-        <View style={styles.benefitsContainer}>
-          <Text style={styles.sectionTitle}>Seus Benefícios:</Text>
-          {BENEFITS.map((benefit, index) => (
-            <View key={index} style={styles.benefitRow}>
-              <Ionicons name={benefit.icon as any} size={20} color="#4CAF50" style={styles.benefitIcon} />
-              <Text style={styles.benefitItem}>{benefit.text}</Text>
-            </View>
-          ))}
-        </View>
-
-        <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
-          <Text style={styles.backButtonText}>Voltar</Text>
-        </Pressable>
-      </ScrollView>
-    );
-  }
+  const statusIcon = (
+    <View style={[styles.statusIcon, { backgroundColor: theme.colors[`${status.tone}Soft`] }]}>
+      <Ionicons name={status.icon} size={28} color={theme.colors[status.tone]} />
+    </View>
+  );
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={styles.header}>
-        {/* Toque 7× aqui em 4 segundos para aceder ao painel admin */}
-        <Pressable onPress={handleSecretTap} style={styles.headerIconPressable}>
-          <Ionicons name="diamond" size={64} color="#9C27B0" />
-        </Pressable>
-        <Text style={styles.headerTitle}>Confere Premium</Text>
-        <Text style={styles.headerSubtitle}>Desbloqueie todos os recursos</Text>
-      </View>
-
-      {/* ── Selecção de Pacote ── */}
-      <View style={styles.packagesContainer}>
-        <Text style={styles.packagesTitle}>Escolha o seu Plano</Text>
-        {PACKAGES.map((pkg) => {
-          const isSelected = selectedPackageId === pkg.id;
-          return (
-            <Pressable
-              key={pkg.id}
-              style={[
-                styles.packageCard,
-                isSelected && styles.packageCardSelected,
-                pkg.highlight && styles.packageCardHighlight,
-              ]}
-              onPress={() => setSelectedPackageId(pkg.id)}
-            >
-              {/* Badge no topo */}
-              {pkg.badge && (
-                <View style={[
-                  styles.packageBadge,
-                  pkg.highlight ? styles.packageBadgeHighlight : styles.packageBadgeNormal,
-                ]}>
-                  <Text style={styles.packageBadgeText}>{pkg.badge}</Text>
-                </View>
-              )}
-
-              <View style={styles.packageRow}>
-                {/* Indicador de selecção */}
-                <View style={[styles.packageRadio, isSelected && styles.packageRadioSelected]}>
-                  {isSelected && <View style={styles.packageRadioDot} />}
-                </View>
-
-                {/* Info do pacote */}
-                <View style={styles.packageInfo}>
-                  <Text style={[styles.packageLabel, isSelected && styles.packageLabelSelected]}>
-                    {pkg.label}
-                  </Text>
-                  {pkg.savingNote && (
-                    <Text style={styles.packageSaving}>{pkg.savingNote}</Text>
-                  )}
-                </View>
-
-                {/* Preço */}
-                <View style={styles.packagePricing}>
-                  {pkg.originalPrice !== pkg.price && (
-                    <Text style={styles.packageOriginalPrice}>
-                      {pkg.originalPrice.toLocaleString('pt-AO')} Kz
-                    </Text>
-                  )}
-                  <Text style={[styles.packagePrice, isSelected && styles.packagePriceSelected]}>
-                    {pkg.price.toLocaleString('pt-AO')} Kz
-                  </Text>
-                  <Text style={styles.packagePerMonth}>
-                    {pkg.pricePerMonth.toLocaleString('pt-AO')} Kz/mês
-                  </Text>
-                </View>
-              </View>
+    <Screen header={header}>
+      <Card padding="lg">
+        <View style={styles.statusRow}>
+          {/* Toque 7× aqui em 4 segundos para aceder ao painel admin */}
+          {isPremium ? (
+            statusIcon
+          ) : (
+            <Pressable onPress={handleSecretTap} accessible={false}>
+              {statusIcon}
             </Pressable>
-          );
-        })}
-      </View>
+          )}
+          <View style={styles.statusTexts}>
+            <Badge label={status.badge} tone={status.badgeTone} />
+            <Text style={styles.statusTitle}>{status.title}</Text>
+          </View>
+        </View>
+        <Text style={styles.statusBody}>{status.body}</Text>
+        {premium.lastSync > 0 ? (
+          <Text style={styles.caption}>Estado atualizado {formatLastSync(premium.lastSync)}</Text>
+        ) : null}
+        <Button title="Atualizar estado" variant="secondary" icon="refresh" loading={isSyncing} onPress={handleSyncStatus} />
+      </Card>
 
-      <View style={styles.benefitsContainer}>
-        <Text style={styles.sectionTitle}>O que você ganha:</Text>
-        {BENEFITS.map((benefit, index) => (
-          <View key={index} style={styles.benefitRow}>
-            <Ionicons name={benefit.icon as any} size={20} color="#4CAF50" style={styles.benefitIcon} />
-            <Text style={styles.benefitItem}>{benefit.text}</Text>
+      {!isPremium ? (
+        <>
+          <SectionHeader title="Escolhe o teu plano" />
+          <View style={styles.packages} accessibilityRole="radiogroup">
+            {PACKAGES.map((pkg) => {
+              const selected = selectedPackageId === pkg.id;
+              return (
+                <Pressable
+                  key={pkg.id}
+                  onPress={() => setSelectedPackageId(pkg.id)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${pkg.label}, ${formatKz(pkg.price)}`}
+                  style={({ pressed }) => [styles.package, selected && styles.packageSelected, pressed && styles.pressed]}
+                >
+                  <Ionicons
+                    name={selected ? 'radio-button-on' : 'radio-button-off'}
+                    size={24}
+                    color={selected ? theme.colors.primary : theme.colors.textSubtle}
+                  />
+                  <View style={styles.packageInfo}>
+                    <View style={styles.packageTitleRow}>
+                      <Text style={styles.packageLabel}>{pkg.label}</Text>
+                      {pkg.badge ? <Badge label={pkg.badge} tone={pkg.highlight ? 'primary' : 'success'} /> : null}
+                    </View>
+                    {pkg.savingNote ? <Text style={styles.saving}>{pkg.savingNote}</Text> : null}
+                  </View>
+                  <View style={styles.packagePricing}>
+                    {pkg.originalPrice !== pkg.price ? (
+                      <Text style={styles.originalPrice}>{formatKz(pkg.originalPrice)}</Text>
+                    ) : null}
+                    <Text style={styles.price}>{formatKz(pkg.price)}</Text>
+                    <Text style={styles.caption}>{formatKz(pkg.pricePerMonth)}/mês</Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
+
+      <SectionHeader title={isPremium ? 'Os teus benefícios' : 'O que ganhas'} />
+      <Card>
+        {BENEFITS.map((benefit) => (
+          <View key={benefit.text} style={styles.benefit}>
+            <Ionicons name={benefit.icon} size={22} color={theme.colors.success} />
+            <Text style={styles.benefitText}>{benefit.text}</Text>
           </View>
         ))}
-      </View>
+      </Card>
 
-      {(
+      {isPremium ? (
         <>
-          <View style={styles.divider}>
-            <View style={styles.dividerLine} />
-            <View style={styles.dividerTextContainer}>
-              <Ionicons name="card-outline" size={18} color="#666666" style={styles.dividerIcon} />
-              <Text style={styles.dividerText}>Pagamento por Referência</Text>
-            </View>
-            <View style={styles.dividerLine} />
-          </View>
-
-          <View style={styles.paymentCard}>
-            <View style={styles.paymentTitleContainer}>
-              <Ionicons name="phone-portrait-outline" size={24} color="#333333" style={styles.paymentIcon} />
-              <Text style={styles.paymentTitle}>Instruções de Pagamento</Text>
-            </View>
-
-            <View style={styles.step}>
-              <View style={styles.stepNumberContainer}>
-                <Text style={styles.stepNumber}>1</Text>
-              </View>
-              <Text style={styles.stepText}>ATM | Express | Internet Banking</Text>
-            </View>
-
-            <View style={styles.step}>
-              <View style={styles.stepNumberContainer}>
-                <Text style={styles.stepNumber}>2</Text>
-              </View>
-              <Text style={styles.stepText}>Use uma referência de pagamento:</Text>
-            </View>
-
-            {PAYMENT_REFERENCES.map(({ nome, entidade, referencia }) => (
-              <Pressable
-                key={`${entidade}_${referencia}`}
-                style={styles.bankInfo}
-                onPress={() => copyToClipboard(`${entidade} ${referencia}`, 'Referência')}
-              >
-                <Text style={styles.bankLabel}>Entidade: {nome}</Text>
-                <Text style={styles.bankValue}>{entidade}</Text>
-
-                <View style={styles.ibanRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.bankLabel}>Referência:</Text>
-                    <Text style={styles.bankValue}>{referencia}</Text>
-                  </View>
-                  <Ionicons name="copy-outline" size={20} color="#2196F3" />
+          <SectionHeader title="Dados para pagar" />
+          <Card>
+            <Text style={styles.statusBody}>Para renovar, paga por referência e indica o teu ID.</Text>
+            {references(false)}
+            {idBox}
+          </Card>
+        </>
+      ) : (
+        <>
+          <SectionHeader title="Como pagar" />
+          <Card padding="lg">
+            {step(1, 'Paga num ATM, no Multicaixa Express ou no Internet Banking.')}
+            {step(2, 'Usa uma destas referências:', references(true))}
+            {step(3, 'Indica o teu ID:', idBox)}
+            {step(
+              4,
+              'Tira uma foto ao comprovativo ou escolhe-a da galeria.',
+              <>
+                {receiptUri ? (
+                  <Image source={{ uri: receiptUri }} style={styles.receipt} contentFit="contain" accessibilityLabel="Foto do comprovativo" />
+                ) : null}
+                <View style={styles.pickRow}>
+                  <Button title="Tirar foto" variant="secondary" icon="camera-outline" onPress={takePhoto} style={styles.pickButton} />
+                  <Button title="Galeria" variant="secondary" icon="image-outline" onPress={pickFromGallery} style={styles.pickButton} />
                 </View>
-
-                <Text style={styles.bankLabel}>Valor:</Text>
-                <Text style={[styles.bankValue, styles.amountHighlight]}>{selectedAmount}</Text>
-              </Pressable>
-            ))}
-
-            <View style={styles.step}>
-              <View style={styles.stepNumberContainer}>
-                <Text style={styles.stepNumber}>3</Text>
-              </View>
-              <Text style={styles.stepText}>Identificador:</Text>
-            </View>
-
-            {/* Uuid Component */}
-            <Uuid userId={userId} copyToClipboard={copyToClipboard} />
-
-            <View style={styles.step}>
-              <View style={styles.stepNumberContainer}>
-                <Text style={styles.stepNumber}>4</Text>
-              </View>
-              <Text style={styles.stepText}>Fotografa ou selecciona o comprovativo:</Text>
-            </View>
-
-            {receiptUri ? (
-              <View style={styles.receiptPreview}>
-                <Image source={{ uri: receiptUri }} style={styles.receiptImage} />
-                <Pressable style={styles.changeReceiptButton} onPress={handlePickReceipt}>
-                  <Text style={styles.changeReceiptText}>Trocar Foto</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable style={styles.uploadButton} onPress={handlePickReceipt}>
-                <Ionicons name="camera-outline" size={24} color="#FFFFFF" style={styles.uploadIcon} />
-                <Text style={styles.uploadButtonText}>|</Text>
-                <Ionicons name="image-outline" size={24} color="#FFFFFF" style={{ marginLeft: 8 }} />
-              </Pressable>
+              </>
             )}
-
-            <Pressable
-              style={[styles.submitButton, (!receiptUri || isSubmitting) && styles.submitButtonDisabled]}
-              onPress={handleSubmitPayment}
-              disabled={!receiptUri || isSubmitting}
-            >
-              {isSubmitting ? (
-                <ActivityIndicator color="#FFFFFF" />
-              ) : (
-                <>
-                  <Ionicons name="checkmark-circle-outline" size={24} color="#FFFFFF" style={styles.submitIcon} />
-                  <Text style={styles.submitButtonText}>Enviar Pagamento</Text>
-                </>
-              )}
-            </Pressable>
-
-            <View style={styles.disclaimerContainer}>
-              <Ionicons name="time-outline" size={16} color="#666666" style={styles.disclaimerIcon} />
-              <Text style={styles.disclaimer}>
-                Validamos pagamentos em até 24 horas.{'\n'}
-                Você receberá uma notificação quando o Premium for activado.
+            {step(
+              5,
+              'Envia o comprovativo.',
+              <>
+                <Button
+                  title="Enviar comprovativo"
+                  icon="send"
+                  loading={isSubmitting}
+                  disabled={!receiptUri}
+                  onPress={handleSubmitPayment}
+                />
+                {!receiptUri ? <Text style={styles.caption}>Primeiro adiciona a foto do comprovativo.</Text> : null}
+              </>
+            )}
+            <View style={styles.note}>
+              <Ionicons name="time-outline" size={18} color={theme.colors.textMuted} />
+              <Text style={styles.noteText}>
+                Validamos os pagamentos em até 24 horas. Recebes uma notificação quando o Premium ficar ativo.
               </Text>
             </View>
-          </View>
+          </Card>
         </>
       )}
 
-      {/* Contact Support Section (Non-Premium) */}
-      <Pressable
-        style={styles.contactCard}
-        onPress={() => router.push(ROUTES.contact)}>
-        <View style={styles.contactContent}>
-          <Ionicons name="chatbubbles" size={32} color="#2196F3" />
-          <View style={styles.contactTextContainer}>
-            <Text style={styles.contactTitle}>Dúvidas sobre o Premium?</Text>
-            <Text style={styles.contactDescription}>
-              Estamos aqui para ajudar! Entre em contato connosco.
-            </Text>
-            <Text style={styles.contactCTA}>👉 Fala Connosco</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={24} color="#2196F3" />
-        </View>
-      </Pressable>
-
-      {/* {Platform.OS === 'ios' && (
-        <View style={styles.iosMessage}>
-          <Ionicons name="phone-portrait-outline" size={32} color="#1976D2" style={styles.iosIcon} />
-          <Text style={styles.iosMessageText}>
-            Para pagar via Multicaixa Express, acesse:{'\n\n'}
-            <Text style={styles.iosLink} onPress={() => Linking.openURL('https://confere.app/premium')}>
-              confere.app/premium
-            </Text>
-          </Text>
-        </View>
-      )} */}
-
-      <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
-        <Text style={styles.backButtonText}>Voltar</Text>
-      </Pressable>
-    </ScrollView>
+      <Card padding="none">
+        <ListItem
+          icon="chatbubbles-outline"
+          title="Falar connosco"
+          subtitle={isPremium ? 'Mudaste de telemóvel? Tens dúvidas sobre o Premium?' : 'Tens dúvidas sobre o Premium? Estamos aqui para ajudar.'}
+          onPress={() => router.push(ROUTES.contact as Href)}
+        />
+      </Card>
+    </Screen>
   );
 }
 
-type UuidProps = {
-  userId: string;
-  copyToClipboard: (id: string, type: string) => void;
-};
+type Tone = 'primary' | 'success' | 'warning' | 'danger';
 
-const Uuid = ({ userId, copyToClipboard }: UuidProps) => {
-  return (
-    <Pressable
-      style={styles.userIdCard}
-      onPress={() => copyToClipboard(userId, 'ID')}
-    >
-      <View style={styles.userIdHeader}>
-        <Text style={styles.userIdLabel}>Seu ID Único:</Text>
-        <Ionicons name="copy-outline" size={18} color="#E65100" />
-      </View>
-      <Text style={styles.userIdValue}>{userId}</Text>
-    </Pressable>
-  );
+function describeStatus(
+  premium: PremiumStatus,
+  access: ReturnType<typeof useAccess>
+): { icon: IconName; tone: Tone; badge: string; badgeTone: Tone; title: string; body: string } {
+  if (premium.isPremium) {
+    return {
+      icon: 'trophy-outline',
+      tone: 'success',
+      badge: 'Ativo',
+      badgeTone: 'success',
+      title: 'Premium ativo',
+      body: premium.expiresAt
+        ? `Válido até ${formatLongDate(premium.expiresAt)}. Obrigado por apoiares o Confere.`
+        : 'Obrigado por apoiares o Confere.',
+    };
+  }
+  if (premium.status === 'pending') {
+    return {
+      icon: 'time-outline',
+      tone: 'warning',
+      badge: 'Pendente',
+      badgeTone: 'warning',
+      title: 'Pagamento em validação',
+      body: 'Recebemos o teu pagamento. Validamos em até 24 horas e avisamos-te quando o Premium ficar ativo.',
+    };
+  }
+  if (premium.status === 'rejected') {
+    return {
+      icon: 'close-circle-outline',
+      tone: 'danger',
+      badge: 'Recusado',
+      badgeTone: 'danger',
+      title: 'Pagamento recusado',
+      body: 'Não conseguimos validar o teu pagamento. Confirma os dados e envia outra vez, ou fala connosco.',
+    };
+  }
+  if (premium.status === 'expired') {
+    return {
+      icon: 'hourglass-outline',
+      tone: 'danger',
+      badge: 'Expirado',
+      badgeTone: 'danger',
+      title: 'O teu Premium terminou',
+      body: 'Escolhe um plano e paga para voltares a ter o Premium.',
+    };
+  }
+  if (access?.state === 'trial') {
+    const days = access.trialDaysLeft;
+    return {
+      icon: 'gift-outline',
+      tone: days <= 2 ? 'warning' : 'primary',
+      badge: days <= 1 ? 'Último dia' : `Faltam ${days} dias`,
+      badgeTone: days <= 2 ? 'warning' : 'primary',
+      title: 'Teste grátis',
+      body: 'Tens acesso a tudo. Depois, ativa o Premium para continuares a criar carrinhos.',
+    };
+  }
+  if (access?.state === 'expired') {
+    return {
+      icon: 'lock-closed-outline',
+      tone: 'danger',
+      badge: 'Expirado',
+      badgeTone: 'danger',
+      title: 'O teu teste grátis terminou',
+      body: 'Ativa o Premium para voltares a criar carrinhos e adicionar produtos.',
+    };
+  }
+  return {
+    icon: 'diamond-outline',
+    tone: 'primary',
+    badge: 'Grátis',
+    badgeTone: 'primary',
+    title: 'Confere Premium',
+    body: 'Desbloqueia todas as funcionalidades.',
+  };
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#F5F5F5',
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666666',
-  },
-  header: {
-    alignItems: 'center',
-    paddingVertical: 32,
-    backgroundColor: '#FFFFFF',
-  },
-  headerIcon: {
-    marginBottom: 16,
-  },
-  headerIconPressable: {
-    marginBottom: 16,
-    padding: 8, // área de toque maior, mas invisível
-  },
-  headerTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginBottom: 8,
-  },
-  headerSubtitle: {
-    fontSize: 16,
-    color: '#666666',
-  },
-  // ── Pacotes ──────────────────────────────────────────────────────────────────
-  packagesContainer: {
-    margin: 16,
-    marginTop: 4,
-  },
-  packagesTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginBottom: 12,
-    textAlign: 'center',
-  },
-  packageCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#E0E0E0',
-    marginBottom: 10,
-    padding: 14,
-    paddingTop: 14,
-    overflow: 'hidden',
-  },
-  packageCardSelected: {
-    borderColor: '#4CAF50',
-    backgroundColor: '#F1F8E9',
-  },
-  packageCardHighlight: {
-    borderColor: '#9C27B0',
-  },
-  packageBadge: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderBottomLeftRadius: 8,
-  },
-  packageBadgeHighlight: {
-    backgroundColor: '#9C27B0',
-  },
-  packageBadgeNormal: {
-    backgroundColor: '#FF7043',
-  },
-  packageBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: 'bold',
-    letterSpacing: 0.5,
-  },
-  packageRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  packageRadio: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    borderWidth: 2,
-    borderColor: '#BDBDBD',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  packageRadioSelected: {
-    borderColor: '#4CAF50',
-  },
-  packageRadioDot: {
-    width: 11,
-    height: 11,
-    borderRadius: 6,
-    backgroundColor: '#4CAF50',
-  },
-  packageInfo: {
-    flex: 1,
-  },
-  packageLabel: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#333333',
-  },
-  packageLabelSelected: {
-    color: '#2E7D32',
-  },
-  packageSaving: {
-    fontSize: 12,
-    color: '#E65100',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  packagePricing: {
-    alignItems: 'flex-end',
-  },
-  packageOriginalPrice: {
-    fontSize: 12,
-    color: '#9E9E9E',
-    textDecorationLine: 'line-through',
-  },
-  packagePrice: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333333',
-  },
-  packagePriceSelected: {
-    color: '#2E7D32',
-  },
-  packagePerMonth: {
-    fontSize: 11,
-    color: '#757575',
-    marginTop: 1,
-  },
-  // ─────────────────────────────────────────────────────────────────────────────
-  benefitsContainer: {
-    backgroundColor: '#FFFFFF',
-    margin: 16,
-    padding: 20,
-    borderRadius: 12,
-  },
-  sectionTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginBottom: 16,
-  },
-  benefitRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  benefitIcon: {
-    marginRight: 12,
-  },
-  benefitItem: {
-    fontSize: 16,
-    color: '#333333',
-    flex: 1,
-    lineHeight: 24,
-  },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 16,
-    marginVertical: 24,
-  },
-  dividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: '#E0E0E0',
-  },
-  dividerTextContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 12,
-  },
-  dividerIcon: {
-    marginRight: 6,
-  },
-  dividerText: {
-    fontSize: 14,
-    color: '#666666',
-    fontWeight: '600',
-  },
-  paymentCard: {
-    backgroundColor: '#FFFFFF',
-    margin: 16,
-    padding: 20,
-    borderRadius: 12,
-  },
-  paymentTitleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  paymentIcon: {
-    marginRight: 8,
-  },
-  paymentTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333333',
-  },
-  step: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 16,
-  },
-  stepNumberContainer: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#2196F3',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  stepNumber: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  stepText: {
-    fontSize: 16,
-    color: '#333333',
-    flex: 1,
-    lineHeight: 24,
-  },
-  bankInfo: {
-    backgroundColor: '#F9F9F9',
-    padding: 16,
-    borderRadius: 8,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-  },
-  bankLabel: {
-    fontSize: 12,
-    color: '#666666',
-    marginTop: 8,
-  },
-  ibanRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  bankValue: {
-    fontSize: 16,
-    color: '#333333',
-    fontWeight: '600',
-    marginBottom: 4,
-  },
-  amountHighlight: {
-    fontSize: 20,
-    color: '#4CAF50',
-  },
-  userIdCard: {
-    backgroundColor: '#FFF3E0',
-    padding: 16,
-    borderRadius: 8,
-    marginBottom: 16,
-    borderWidth: 2,
-    borderColor: '#FF9800',
-  },
-  userIdHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-  userIdLabel: {
-    fontSize: 12,
-    color: '#E65100',
-  },
-  userIdValue: {
-    fontSize: 14,
-    color: '#E65100',
-    fontWeight: 'bold',
-  },
-  uploadButton: {
-    backgroundColor: '#2196F3',
-    padding: 16,
-    borderRadius: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  uploadIcon: {
-    marginRight: 8,
-  },
-  uploadButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  syncButton: {
-    backgroundColor: '#2196F3',
-    margin: 16,
-    marginTop: 8,
-    padding: 14,
-    borderRadius: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  syncButtonDisabled: {
-    backgroundColor: '#B0BEC5',
-  },
-  syncButtonText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  receiptPreview: {
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  receiptImage: {
-    width: '100%',
-    height: 200,
-    borderRadius: 8,
-    marginBottom: 12,
-  },
-  changeReceiptButton: {
-    padding: 8,
-  },
-  changeReceiptText: {
-    color: '#2196F3',
-    fontSize: 14,
-    textDecorationLine: 'underline',
-  },
-  submitButton: {
-    backgroundColor: '#4CAF50',
-    padding: 16,
-    borderRadius: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  submitButtonDisabled: {
-    backgroundColor: '#CCCCCC',
-  },
-  submitIcon: {
-    marginRight: 8,
-  },
-  submitButtonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  disclaimerContainer: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-  },
-  disclaimerIcon: {
-    marginRight: 6,
-    marginTop: 2,
-  },
-  disclaimer: {
-    fontSize: 12,
-    color: '#666666',
-    textAlign: 'center',
-    lineHeight: 18,
-    flex: 1,
-  },
-  iosMessage: {
-    backgroundColor: '#E3F2FD',
-    margin: 16,
-    padding: 20,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#2196F3',
-    alignItems: 'center',
-  },
-  iosIcon: {
-    marginBottom: 12,
-  },
-  iosMessageText: {
-    fontSize: 16,
-    color: '#1976D2',
-    textAlign: 'center',
-    lineHeight: 24,
-  },
-  iosLink: {
-    fontWeight: 'bold',
-    textDecorationLine: 'underline',
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    margin: 16,
-    padding: 20,
-    borderRadius: 12,
-  },
-  infoRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  infoLabel: {
-    fontSize: 16,
-    color: '#666666',
-  },
-  infoValue: {
-    fontSize: 16,
-    color: '#333333',
-    fontWeight: '600',
-  },
-  badgeContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  badgeIcon: {
-    marginRight: 4,
-  },
-  premiumBadge: {
-    color: '#4CAF50',
-    fontSize: 18,
-  },
-  backButton: {
-    backgroundColor: '#666666',
-    margin: 16,
-    padding: 16,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  backButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  contactCard: {
-    backgroundColor: '#E3F2FD',
-    margin: 16,
-    marginTop: 8,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: '#2196F3',
-    overflow: 'hidden',
-  },
-  contactContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    gap: 12,
-  },
-  contactTextContainer: {
-    flex: 1,
-  },
-  contactTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#1976D2',
-    marginBottom: 4,
-  },
-  contactDescription: {
-    fontSize: 14,
-    color: '#1976D2',
-    marginBottom: 6,
-    lineHeight: 20,
-  },
-  contactCTA: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#2196F3',
-  },
-});
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    statusRow: { flexDirection: 'row', alignItems: 'center', gap: t.space.sm },
+    statusIcon: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    statusTexts: { flex: 1, gap: t.space.xxs },
+    statusTitle: { ...t.type.subtitle, color: t.colors.text },
+    statusBody: { ...t.type.body, color: t.colors.textMuted },
+    caption: { ...t.type.caption, color: t.colors.textSubtle },
+
+    packages: { gap: t.space.sm },
+    package: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: t.space.sm,
+      padding: t.space.md,
+      borderRadius: t.radius.lg,
+      borderWidth: 1.5,
+      borderColor: t.colors.border,
+      backgroundColor: t.colors.surface,
+    },
+    packageSelected: { borderColor: t.colors.primary, backgroundColor: t.colors.primarySoft },
+    pressed: { opacity: 0.85 },
+    packageInfo: { flex: 1, gap: t.space.xxs },
+    packageTitleRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: t.space.xs },
+    packageLabel: { ...t.type.bodyStrong, color: t.colors.text },
+    saving: { ...t.type.footnote, color: t.colors.success, fontWeight: '600' },
+    packagePricing: { alignItems: 'flex-end' },
+    originalPrice: { ...t.type.caption, color: t.colors.textSubtle, textDecorationLine: 'line-through' },
+    price: { ...t.type.bodyStrong, color: t.colors.text, fontVariant: ['tabular-nums'] },
+
+    benefit: { flexDirection: 'row', alignItems: 'center', gap: t.space.sm },
+    benefitText: { ...t.type.body, color: t.colors.text, flex: 1 },
+
+    step: { gap: t.space.sm },
+    stepHead: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.sm },
+    stepNumber: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.colors.primary,
+    },
+    stepNumberText: { ...t.type.footnote, fontWeight: '700', color: t.colors.onPrimary },
+    stepText: { ...t.type.body, color: t.colors.text, flex: 1, paddingTop: 2 },
+    stepBody: { gap: t.space.sm },
+
+    reference: {
+      gap: t.space.xs,
+      padding: t.space.sm,
+      borderRadius: t.radius.md,
+      backgroundColor: t.colors.surfaceMuted,
+    },
+    referenceTitle: { ...t.type.bodyStrong, color: t.colors.text },
+    copyRow: { flexDirection: 'row', alignItems: 'center', gap: t.space.xs },
+    copyTexts: { flex: 1 },
+    fieldLabel: { ...t.type.caption, color: t.colors.textMuted },
+    fieldValue: { ...t.type.bodyStrong, color: t.colors.text, fontVariant: ['tabular-nums'] },
+    amount: { color: t.colors.primary },
+
+    receipt: {
+      width: '100%',
+      height: 220,
+      borderRadius: t.radius.md,
+      backgroundColor: t.colors.surfaceMuted,
+    },
+    pickRow: { flexDirection: 'row', gap: t.space.xs },
+    pickButton: { flex: 1 },
+
+    note: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
+    noteText: { ...t.type.footnote, color: t.colors.textMuted, flex: 1 },
+  });

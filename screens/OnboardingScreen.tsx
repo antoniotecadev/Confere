@@ -1,309 +1,163 @@
-import { completeOnboarding } from "@/utils/onboarding";
-import { ROUTES } from "@/utils/routes";
-import { useRouter } from "expo-router";
-import React, { useRef, useState } from "react";
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { router } from 'expo-router';
+import { useRef, useState, type ComponentProps } from 'react';
 import {
   FlatList,
   Pressable,
   StyleSheet,
   Text,
   View,
-  ListViewToken,
   useWindowDimensions,
-} from "react-native";
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Button } from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { TRIAL_DAYS } from '@/services/PremiumService';
+import { completeOnboarding } from '@/utils/onboarding';
+import { ROUTES } from '@/utils/routes';
 
-interface OnboardingSlide {
+type IconName = ComponentProps<typeof Ionicons>['name'];
+
+interface Slide {
   id: string;
+  icon: IconName;
   title: string;
   description: string;
-  icon: string;
-  color: string;
 }
 
-const slides: OnboardingSlide[] = [
+const SLIDES: Slide[] = [
   {
-    id: "1",
-    title: "Já pagaste mais do que devias?",
-    description:
-      "Milhares de angolanos pagam valores errados no caixa todos os dias, sem ter como provar.",
-    icon: "🛒",
-    color: "#FF6B6B",
+    id: 'problema',
+    icon: 'alert-circle-outline',
+    title: 'Já pagaste mais do que devias?',
+    description: 'No caixa, um preço errado ou um produto a dobrar passa facilmente despercebido.',
   },
   {
-    id: "2",
-    title: "Regista enquanto compras",
-    description:
-      "Adiciona os produtos ao teu carrinho digital e vê em tempo real quanto vais pagar.",
-    icon: "📱",
-    color: "#4ECDC4",
+    id: 'registar',
+    icon: 'cart-outline',
+    title: 'Regista enquanto compras',
+    description: 'Junta os produtos ao carrinho da app, por escrito ou por voz, e vê sempre quanto vais pagar.',
   },
   {
-    id: "3",
-    title: "Confere antes de pagar",
-    description:
-      "Compara o total da app com o valor cobrado. Se não confere, tens provas.",
-    icon: "✓",
-    color: "#2196F3",
+    id: 'conferir',
+    icon: 'checkmark-done-circle-outline',
+    title: 'Confere antes de pagar',
+    description: 'Compara o total da app com o talão. Se não bater certo, tens a lista e as fotos como prova.',
   },
 ];
 
+/** Apresentação da app (só na primeira abertura): 3 passos e botões presos ao fundo. */
 export default function OnboardingScreen() {
-  const router = useRouter();
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const flatListRef = useRef<FlatList<OnboardingSlide> | null>(null);
-  const { width: SCREEN_WIDTH } = useWindowDimensions();
-  const { height: SCREEN_HEIGHT } = useWindowDimensions();
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const listRef = useRef<FlatList<Slide>>(null);
+  const [index, setIndex] = useState(0);
+  const isLast = index === SLIDES.length - 1;
 
-  const onViewableItemsChanged = useRef(
-    ({ viewableItems }: { viewableItems: ListViewToken[] }) => {
-      if (viewableItems.length > 0) {
-        setCurrentIndex(viewableItems[0].index ?? 0);
-      }
-    },
-  ).current;
-
-  const viewabilityConfig = useRef({
-    itemVisiblePercentThreshold: 50,
-  }).current;
-
-  const handleSkip = async () => {
+  const finish = async () => {
     await completeOnboarding();
     router.replace(ROUTES.home);
   };
 
-  const handleNext = () => {
-    if (currentIndex < slides.length - 1) {
-      flatListRef.current?.scrollToIndex({
-        index: currentIndex + 1,
-        animated: true,
-      });
-    }
+  const goTo = (next: number) => {
+    listRef.current?.scrollToIndex({ index: next, animated: true });
+    setIndex(next);
   };
 
-  const handleStart = async () => {
-    await completeOnboarding();
-    router.replace(ROUTES.home);
+  const onScrollEnd = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    setIndex(Math.round(event.nativeEvent.contentOffset.x / width));
   };
-
-  const renderSlide = ({ item }: { item: OnboardingSlide }) => (
-    <View
-      style={[
-        styles.slide,
-        {
-          backgroundColor: item.color,
-          width: SCREEN_WIDTH,
-          height: SCREEN_HEIGHT,
-        },
-      ]}
-    >
-      <View style={styles.content}>
-        {/* Icon/Image placeholder */}
-        <View style={styles.iconContainer}>
-          <Text style={styles.icon}>{item.icon}</Text>
-        </View>
-
-        {/* Title */}
-        <Text style={styles.title}>{item.title}</Text>
-
-        {/* Description */}
-        <Text style={styles.description}>{item.description}</Text>
-      </View>
-    </View>
-  );
-
-  const renderPagination = () => (
-    <View style={styles.pagination}>
-      {slides.map((_, index) => (
-        <View
-          key={index}
-          style={[
-            styles.dot,
-            index === currentIndex ? styles.dotActive : styles.dotInactive,
-          ]}
-        />
-      ))}
-    </View>
-  );
 
   return (
-    <View style={styles.container}>
-      {/* Skip button */}
-      {currentIndex < slides.length - 1 && (
-        <Pressable
-          style={styles.skipButton}
-          onPress={handleSkip}
-          accessible
-          accessibilityRole="button"
-          accessibilityLabel="Pular onboarding"
-        >
-          <Text style={styles.skipText}>Pular</Text>
-        </Pressable>
-      )}
+    <View style={[styles.container, { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <View style={styles.topBar}>
+        {!isLast ? (
+          <Pressable
+            onPress={finish}
+            accessibilityRole="button"
+            accessibilityLabel="Saltar a apresentação"
+            hitSlop={8}
+            style={({ pressed }) => [styles.skip, pressed && styles.pressed]}
+          >
+            <Text style={styles.skipText}>Saltar</Text>
+          </Pressable>
+        ) : null}
+      </View>
 
-      {/* Slides */}
       <FlatList
-        ref={flatListRef}
-        data={slides}
-        renderItem={renderSlide}
+        ref={listRef}
+        data={SLIDES}
+        keyExtractor={(slide) => slide.id}
         horizontal
         pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        keyExtractor={(item) => item.id}
-        onViewableItemsChanged={onViewableItemsChanged}
-        viewabilityConfig={viewabilityConfig}
         bounces={false}
-        keyboardShouldPersistTaps="handled"
-        style={{ flex: 1 }}
-        contentContainerStyle={{ flexGrow: 1 }}
-        snapToInterval={SCREEN_WIDTH}
-        decelerationRate="fast"
-        snapToAlignment="start"
-        getItemLayout={(_, index) => ({
-          length: SCREEN_WIDTH,
-          offset: SCREEN_WIDTH * index,
-          index,
-        })}
+        showsHorizontalScrollIndicator={false}
+        onMomentumScrollEnd={onScrollEnd}
+        onScrollEndDrag={onScrollEnd}
+        getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+        renderItem={({ item }) => (
+          <View style={[styles.slide, { width }]}>
+            <View style={styles.iconCircle}>
+              <Ionicons name={item.icon} size={64} color={theme.colors.primary} />
+            </View>
+            <Text style={styles.title} accessibilityRole="header">
+              {item.title}
+            </Text>
+            <Text style={styles.description}>{item.description}</Text>
+          </View>
+        )}
       />
 
-      {/* Footer with pagination and buttons */}
       <View style={styles.footer}>
-        {renderPagination()}
-
-        <View style={styles.buttonContainer}>
-          {currentIndex < slides.length - 1 ? (
-            <Pressable
-              style={styles.nextButton}
-              onPress={handleNext}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel="Próximo"
-            >
-              <Text style={styles.nextButtonText}>Próximo</Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              style={styles.startButton}
-              onPress={handleStart}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel="Começar"
-            >
-              <Text style={styles.startButtonText}>Começar</Text>
-            </Pressable>
-          )}
+        <View style={styles.dots} accessibilityLabel={`Passo ${index + 1} de ${SLIDES.length}`}>
+          {SLIDES.map((slide, i) => (
+            <View key={slide.id} style={[styles.dot, i === index && styles.dotActive]} />
+          ))}
         </View>
+        {isLast ? <Text style={styles.trial}>Experimenta tudo grátis durante {TRIAL_DAYS} dias.</Text> : null}
+        <Button
+          title={isLast ? 'Começar' : 'Continuar'}
+          iconRight={isLast ? undefined : 'arrow-forward'}
+          onPress={isLast ? finish : () => goTo(index + 1)}
+        />
       </View>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#FFFFFF",
-  },
-  skipButton: {
-    position: "absolute",
-    top: 50,
-    right: 20,
-    zIndex: 10,
-    padding: 10,
-  },
-  skipText: {
-    fontSize: 16,
-    color: "#000000",
-    fontWeight: "600",
-  },
-  slide: {
-    flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  content: {
-    paddingHorizontal: 40,
-    alignItems: "center",
-  },
-  iconContainer: {
-    marginBottom: 40,
-  },
-  icon: {
-    fontSize: 120,
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: "bold",
-    color: "#FFFFFF",
-    textAlign: "center",
-    marginBottom: 20,
-  },
-  description: {
-    fontSize: 16,
-    color: "#FFFFFF",
-    textAlign: "center",
-    lineHeight: 24,
-    opacity: 0.9,
-  },
-  footer: {
-    position: "absolute",
-    bottom: 0,
-    width: "100%",
-    paddingVertical: 40,
-    paddingHorizontal: 20,
-    alignItems: "center",
-  },
-  pagination: {
-    flexDirection: "row",
-    marginBottom: 30,
-  },
-  dot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    marginHorizontal: 5,
-  },
-  dotActive: {
-    backgroundColor: "#FFFFFF",
-    width: 30,
-  },
-  dotInactive: {
-    backgroundColor: "rgba(255, 255, 255, 0.3)",
-  },
-  buttonContainer: {
-    width: "100%",
-  },
-  nextButton: {
-    backgroundColor: "rgba(255, 255, 255, 0.2)",
-    paddingVertical: 16,
-    paddingHorizontal: 40,
-    borderRadius: 30,
-    alignItems: "center",
-    borderWidth: 2,
-    borderColor: "#FFFFFF",
-  },
-  nextButtonText: {
-    color: "#FFFFFF",
-    fontSize: 18,
-    fontWeight: "600",
-  },
-  startButton: {
-    backgroundColor: "#FFFFFF",
-    paddingVertical: 16,
-    paddingHorizontal: 40,
-    borderRadius: 30,
-    alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: {
-      width: 0,
-      height: 4,
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: t.colors.background },
+    topBar: {
+      height: t.size.touch + 8,
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      paddingHorizontal: t.space.xs,
     },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-  startButtonText: {
-    color: "#2196F3",
-    fontSize: 18,
-    fontWeight: "bold",
-  },
-});
+    skip: { minHeight: t.size.touch, minWidth: t.size.touch, justifyContent: 'center', paddingHorizontal: t.space.sm },
+    pressed: { opacity: 0.6 },
+    skipText: { ...t.type.bodyStrong, color: t.colors.primary },
+    slide: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: t.space.xxl, gap: t.space.md },
+    iconCircle: {
+      width: 136,
+      height: 136,
+      borderRadius: 68,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.colors.primarySoft,
+      marginBottom: t.space.md,
+    },
+    title: { ...t.type.title, color: t.colors.text, textAlign: 'center', maxWidth: 420 },
+    description: { ...t.type.body, color: t.colors.textMuted, textAlign: 'center', maxWidth: 420 },
+    footer: { paddingHorizontal: t.space.lg, gap: t.space.md, width: '100%', maxWidth: 560, alignSelf: 'center' },
+    dots: { flexDirection: 'row', justifyContent: 'center', gap: t.space.xs },
+    dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.colors.border },
+    dotActive: { width: 24, backgroundColor: t.colors.primary },
+    trial: { ...t.type.footnote, color: t.colors.textMuted, textAlign: 'center' },
+  });

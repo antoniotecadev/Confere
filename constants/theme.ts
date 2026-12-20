@@ -82,7 +82,7 @@ export const space = { xxs: 4, xs: 8, sm: 12, md: 16, lg: 20, xl: 24, xxl: 32, x
 
 export const radius = { sm: 8, md: 12, lg: 16, xl: 24, pill: 999 } as const;
 
-export const size = { touch: 44, button: 52, buttonSmall: 40, input: 52, icon: 22, tabBar: 60 } as const;
+export const size = { touch: 44, button: 52, buttonSmall: 44, input: 52, icon: 22, tabBar: 60 } as const;
 
 export const type = {
   caption: { fontSize: 13, lineHeight: 18, fontWeight: '500' },

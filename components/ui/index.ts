@@ -6,6 +6,7 @@ export { Card } from './Card';
 export { Chip } from './Chip';
 export { EmptyState } from './EmptyState';
 export { IconButton } from './IconButton';
+export { ImageViewer } from './ImageViewer';
 export { ListItem } from './ListItem';
 export { Money } from './Money';
 export { Screen } from './Screen';

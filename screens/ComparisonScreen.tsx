@@ -1,776 +1,368 @@
-import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
-import { CartsStorage } from '@/utils/carts-storage';
-import { Comparison, ComparisonsStorage } from '@/utils/comparisons-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import {
-  Alert,
-  Animated,
-  Modal,
-  Pressable,
-  ScrollView,
-  Share,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
+import {
+  AppHeader,
+  Button,
+  Card,
+  EmptyState,
+  IconButton,
+  ImageViewer,
+  ListItem,
+  Money,
+  Screen,
+  SectionHeader,
+  Sheet,
+  SkeletonList,
+  TextField,
+} from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { CartsStorage, type Cart } from '@/utils/carts-storage';
+import { ComparisonsStorage, type Comparison } from '@/utils/comparisons-storage';
+import { formatShortDate } from '@/utils/date';
 import { toPersistableImageUri } from '@/utils/persistable-image';
+import { formatKz, parsePrice, priceToInput } from '@/utils/price';
 import { cartRoute, goBackOr, ROUTES } from '@/utils/routes';
+import { showToast } from '@/utils/toast';
+
+type IconName = ComponentProps<typeof Ionicons>['name'];
+type Outcome = 'match' | 'over' | 'under';
+
+const outcomeOf = (comparison: Comparison): Outcome =>
+  comparison.matches ? 'match' : comparison.difference > 0 ? 'over' : 'under';
 
 export default function ComparisonScreen() {
-  const params = useLocalSearchParams();
+  const styles = useThemedStyles(makeStyles);
+  const params = useLocalSearchParams<{ id?: string; cartId?: string }>();
   const { playPositiveSound, playNegativeSound } = useAudioFeedback();
 
   // /carrinho/<id>/conferir (o `cartId` é dos endereços antigos)
-  const cartId = (params.id ?? params.cartId) as string | undefined;
-  
-  const [supermarket, setSupermarket] = useState('');
-  const [calculatedTotal, setCalculatedTotal] = useState(0);
-  const [chargedTotal, setChargedTotal] = useState('');
-  const [hasCompared, setHasCompared] = useState(false);
-  const [difference, setDifference] = useState(0);
-  const [matches, setMatches] = useState(false);
-  const [fadeAnim] = useState(new Animated.Value(0));
-  const [receiptPhotos, setReceiptPhotos] = useState<string[]>([]);
-  const [selectedPhotoIndex, setSelectedPhotoIndex] = useState<number | null>(null);
+  const cartId = params.id ?? params.cartId;
+
+  const [cart, setCart] = useState<Cart | null | undefined>(undefined);
+  const [comparison, setComparison] = useState<Comparison | null>(null);
+  const [charged, setCharged] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [photos, setPhotos] = useState<string[]>([]);
+  const [photoSheet, setPhotoSheet] = useState(false);
+  const [viewPhoto, setViewPhoto] = useState<string | null>(null);
 
   useEffect(() => {
-    if (cartId) {
-      loadCart();
-      loadExistingComparison();
-    } else {
-      Alert.alert('Erro', 'Carrinho não encontrado.', [
-        { text: 'OK', onPress: () => goBackOr(cartId ? cartRoute(cartId) : ROUTES.checks) },
-      ]);
-    }
+    if (!cartId) return;
+    let alive = true;
+    Promise.all([CartsStorage.getCartById(cartId), ComparisonsStorage.getComparisonByCartId(cartId)])
+      .then(([found, existing]) => {
+        if (!alive) return;
+        setCart(found);
+        if (existing) {
+          setComparison(existing);
+          setCharged(priceToInput(existing.chargedTotal));
+          setPhotos(existing.receiptPhotos ?? []);
+        }
+      })
+      .catch((err) => {
+        console.error('Erro ao carregar a conferência:', err);
+        if (alive) setCart(null);
+      });
+    return () => {
+      alive = false;
+    };
   }, [cartId]);
 
-  const loadCart = async () => {
-    if (!cartId) return;
+  const back = () => goBackOr(cartId ? cartRoute(cartId) : ROUTES.checks);
 
-    try {
-      const cart = await CartsStorage.getCartById(cartId);
-      if (cart) {
-        setSupermarket(cart.supermarket);
-        setCalculatedTotal(cart.total);
-      }
-    } catch (error) {
-      console.error('Erro ao carregar carrinho:', error);
-      Alert.alert('Erro', 'Não foi possível carregar o carrinho.');
-    }
-  };
+  const chargedValue = parsePrice(charged);
+  // Já conferido e o valor não mudou desde então: mostra o resultado
+  const showingResult = !!comparison && Math.abs(comparison.chargedTotal - chargedValue) < 0.01;
 
-  const loadExistingComparison = async () => {
-    if (!cartId) return;
-
-    try {
-      const comparison = await ComparisonsStorage.getComparisonByCartId(cartId);
-      if (comparison) {
-        setChargedTotal(comparison.chargedTotal.toString());
-        setDifference(comparison.difference);
-        setMatches(comparison.matches);
-        setHasCompared(true);
-        setReceiptPhotos(comparison.receiptPhotos || []);
-      }
-    } catch (error) {
-      console.error('Erro ao carregar comparação:', error);
-    }
-  };
-
-  const handleCompare = async () => {
-    const charged = parseFloat(chargedTotal);
-
-    if (isNaN(charged) || charged < 0) {
-      Alert.alert('Atenção', 'Por favor, insira um valor válido.');
+  const compare = async () => {
+    if (!cart || !cartId) return;
+    if (!charged.trim() || !(chargedValue >= 0) || Number.isNaN(chargedValue)) {
+      setError('Escreve o valor que pagaste na caixa.');
       return;
     }
-
-    const diff = charged - calculatedTotal;
-    const doesMatch = Math.abs(diff) < 0.01; // Tolerância de 1 cêntimo
-
-    setDifference(diff);
-    setMatches(doesMatch);
-    setHasCompared(true);
-
-    // Tocar som de feedback
-    if (doesMatch) {
-      playPositiveSound(); // Tudo certo!
-    } else if (diff > 0) {
-      playNegativeSound(); // Cobraram a mais!
-    } else {
-      playPositiveSound(); // Cobraram a menos
-    }
-
-    // Animação de fade in do resultado
-    Animated.timing(fadeAnim, {
-      toValue: 1,
-      duration: 500,
-      useNativeDriver: true,
-    }).start();
-
-    // Salvar comparação
+    const difference = chargedValue - cart.total;
+    const matches = Math.abs(difference) < 0.01;
+    const next: Comparison = {
+      id: comparison?.id ?? Date.now().toString(),
+      cartId,
+      supermarket: cart.supermarket,
+      date: new Date().toISOString(),
+      calculatedTotal: cart.total,
+      chargedTotal: chargedValue,
+      difference,
+      matches,
+      receiptPhotos: photos,
+    };
+    setComparison(next);
+    if (difference > 0.009) playNegativeSound();
+    else playPositiveSound();
     try {
-      const comparison: Comparison = {
-        id: Date.now().toString(),
-        cartId: cartId!,
-        supermarket,
-        date: new Date().toISOString(),
-        calculatedTotal,
-        chargedTotal: charged,
-        difference: diff,
-        matches: doesMatch,
-      };
-
-      await ComparisonsStorage.saveComparison(comparison);
-    } catch (error) {
-      console.error('Erro ao salvar comparação:', error);
+      await ComparisonsStorage.saveComparison(next);
+    } catch (err) {
+      console.error('Erro ao guardar a conferência:', err);
+      showToast('Não foi possível guardar a conferência.', { tone: 'danger' });
     }
   };
 
-  const handleReset = () => {
-    setChargedTotal('');
-    setHasCompared(false);
-    setDifference(0);
-    setMatches(false);
-    fadeAnim.setValue(0);
+  const savePhotos = async (next: string[]) => {
+    setPhotos(next);
+    if (!comparison) return; // guardam-se junto com a conferência
+    const updated = { ...comparison, receiptPhotos: next };
+    setComparison(updated);
+    try {
+      await ComparisonsStorage.saveComparison(updated);
+    } catch (err) {
+      console.error('Erro ao guardar fotos:', err);
+    }
   };
 
-  const handleTakePhoto = async () => {
+  const addPhoto = async (source: 'camera' | 'library') => {
+    setPhotoSheet(false);
+    const permission =
+      source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (permission.status !== 'granted') {
+      showToast(
+        source === 'camera'
+          ? 'Sem permissão para usar a câmara. Ativa-a nas definições.'
+          : 'Sem permissão para ver as fotos. Ativa-a nas definições.',
+        { tone: 'danger' },
+      );
+      return;
+    }
     try {
-      const { status } = await ImagePicker.requestCameraPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permissão negada', 'Precisamos de permissão para usar a câmera.');
-        return;
-      }
-
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsEditing: true,
-      });
-
+      const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.8, allowsEditing: true };
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
       if (!result.canceled && result.assets[0]) {
         // Talões precisam de mais resolução para continuarem legíveis
-        const newPhotos = [...receiptPhotos, await toPersistableImageUri(result.assets[0].uri, 1024)];
-        setReceiptPhotos(newPhotos);
-        await updateComparisonPhotos(newPhotos);
+        const uri = await toPersistableImageUri(result.assets[0].uri, 1024);
+        await savePhotos([...photos, uri]);
+        showToast('Foto do talão guardada', { tone: 'success' });
       }
-    } catch (error) {
-      console.error('Erro ao tirar foto:', error);
-      Alert.alert('Erro', 'Não foi possível tirar a foto.');
+    } catch (err) {
+      console.error('Erro ao adicionar foto:', err);
+      showToast('Não foi possível usar essa foto.', { tone: 'danger' });
     }
   };
 
-  const handlePickImage = async () => {
+  const removePhoto = (index: number) => {
+    const previous = photos;
+    savePhotos(photos.filter((_, i) => i !== index));
+    showToast('Foto removida', { action: { label: 'Desfazer', onPress: () => savePhotos(previous) } });
+  };
+
+  const share = async () => {
+    if (!cart || !comparison) return;
+    const outcome = outcomeOf(comparison);
+    const lines = [
+      `Conferência de compra — ${cart.supermarket}`,
+      `Data: ${new Date(comparison.date).toLocaleDateString('pt-PT')}`,
+      '',
+      `Total dos produtos: ${formatKz(cart.total)}`,
+      `Cobrado na caixa: ${formatKz(comparison.chargedTotal)}`,
+      '',
+      outcome === 'match'
+        ? 'Resultado: o valor está certo.'
+        : outcome === 'over'
+          ? `Resultado: cobraram ${formatKz(Math.abs(comparison.difference))} a mais.`
+          : `Resultado: cobraram ${formatKz(Math.abs(comparison.difference))} a menos.`,
+      '',
+      'Feito com a app Confere.',
+    ];
     try {
-      const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permissão negada', 'Precisamos de permissão para acessar a galeria.');
-        return;
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.8,
-        allowsEditing: true,
-      });
-
-      if (!result.canceled && result.assets[0]) {
-        // Talões precisam de mais resolução para continuarem legíveis
-        const newPhotos = [...receiptPhotos, await toPersistableImageUri(result.assets[0].uri, 1024)];
-        setReceiptPhotos(newPhotos);
-        await updateComparisonPhotos(newPhotos);
-      }
-    } catch (error) {
-      console.error('Erro ao escolher imagem:', error);
-      Alert.alert('Erro', 'Não foi possível escolher a imagem.');
+      await Share.share({ message: lines.join('\n'), title: 'Conferência de compra' });
+    } catch (err) {
+      console.error('Erro ao partilhar:', err);
     }
   };
 
-  const handleAddPhoto = () => {
-    Alert.alert(
-      'Adicionar Foto do Talão',
-      'Escolhe como queres adicionar a foto:',
-      [
-        { text: 'Câmera', onPress: handleTakePhoto },
-        { text: 'Galeria', onPress: handlePickImage },
-        { text: 'Cancelar', style: 'cancel' },
-      ]
+  if (!cartId || cart === null) {
+    return (
+      <Screen header={<AppHeader title="Conferir talão" back={back} />}>
+        <EmptyState
+          icon="cart-outline"
+          title="Carrinho não encontrado"
+          message="Este carrinho pode ter sido apagado."
+          action={{ label: 'Ir para o Início', onPress: () => router.replace(ROUTES.home) }}
+        />
+      </Screen>
     );
-  };
+  }
 
-  const handleDeletePhoto = async (index: number) => {
-    Alert.alert(
-      'Eliminar Foto',
-      'Tens certeza que desejas eliminar esta foto?',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Eliminar',
-          style: 'destructive',
-          onPress: async () => {
-            const newPhotos = receiptPhotos.filter((_, i) => i !== index);
-            setReceiptPhotos(newPhotos);
-            await updateComparisonPhotos(newPhotos);
-          },
-        },
-      ]
+  if (cart === undefined) {
+    return (
+      <Screen header={<AppHeader title="Conferir talão" back={back} />}>
+        <SkeletonList rows={3} />
+      </Screen>
     );
-  };
+  }
 
-  const updateComparisonPhotos = async (photos: string[]) => {
-    if (!cartId) return;
-
-    try {
-      const comparison = await ComparisonsStorage.getComparisonByCartId(cartId);
-      if (comparison) {
-        const updatedComparison = { ...comparison, receiptPhotos: photos };
-        await ComparisonsStorage.saveComparison(updatedComparison);
-      }
-    } catch (error) {
-      console.error('Erro ao atualizar fotos:', error);
-    }
-  };
-
-  const handleShare = async () => {
-    const charged = parseFloat(chargedTotal);
-    const statusEmoji = matches ? '✅' : '⚠️';
-    const statusText = matches ? 'CONFERE!' : 'NÃO CONFERE!';
-    
-    let message = `🛒 CONFERE - Comparação de Compra\n\n`;
-    message += `${statusEmoji} ${statusText}\n\n`;
-    message += `📍 Supermercado: ${supermarket}\n`;
-    message += `📅 Data: ${new Date().toLocaleDateString('pt-PT')}\n\n`;
-    message += `💰 Total Calculado: ${formatCurrency(calculatedTotal)}\n`;
-    message += `🧾 Total Cobrado: ${formatCurrency(charged)}\n`;
-    message += `━━━━━━━━━━━━━━━━\n`;
-    
-    if (matches) {
-      message += `✓ Perfeito! O valor está correto.\n`;
-    } else {
-      message += `⚠️ Diferença: ${difference > 0 ? '+' : ''}${formatCurrency(Math.abs(difference))}\n\n`;
-      if (difference > 0) {
-        message += `❌ Estão a cobrar ${formatCurrency(Math.abs(difference))} A MAIS!\n`;
-      } else {
-        message += `✓ Estão a cobrar ${formatCurrency(Math.abs(difference))} a menos\n`;
-      }
-    }
-    
-    message += `\n━━━━━━━━━━━━━━━━\n`;
-    message += `📱 Gerado com app CONFERE\n`;
-    message += `Controla os teus gastos!`;
-
-    try {
-      await Share.share({
-        message: message,
-        title: 'Comparação de Compra - Confere',
-      });
-    } catch (error) {
-      console.error('Erro ao compartilhar:', error);
-    }
-  };
-
-  const formatCurrency = (amount: number) => {
-    return `${amount.toLocaleString('pt-AO', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })} Kz`;
-  };
+  const productCount = cart.items.reduce((sum, item) => sum + item.quantity, 0);
 
   return (
-    <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable onPress={() => goBackOr(cartId ? cartRoute(cartId) : ROUTES.checks)} style={styles.backButton}>
-          <Text style={styles.backButtonText}>←</Text>
-        </Pressable>
-        <View style={styles.headerContent}>
-          <Text style={styles.headerTitle}>Conferir Compra</Text>
-          <Text style={styles.headerSubtitle}>{supermarket}</Text>
-        </View>
-      </View>
-
-      <ScrollView style={styles.content} contentContainerStyle={styles.contentContainer}>
-        {/* Calculated Total Card */}
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Total Calculado (App)</Text>
-          <Text style={styles.calculatedAmount}>{formatCurrency(calculatedTotal)}</Text>
-          <Text style={styles.cardDescription}>
-            Baseado nos produtos que adicionaste
-          </Text>
-        </View>
-
-        {/* Charged Total Input */}
-        <View style={styles.card}>
-          <Text style={styles.cardLabel}>Valor Cobrado (Caixa)</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="0.00"
-            value={chargedTotal}
-            onChangeText={setChargedTotal}
-            keyboardType="decimal-pad"
-            placeholderTextColor="#999"
-          />
-          <Text style={styles.cardDescription}>
-            Insere o valor que apareceu no caixa
-          </Text>
-        </View>
-
-        {/* Compare Button */}
-        {!hasCompared ? (
-          <Pressable
-            style={[styles.compareButton, !chargedTotal && styles.compareButtonDisabled]}
-            onPress={handleCompare}
-            disabled={!chargedTotal}>
-            <Text style={styles.compareButtonText}>Comparar</Text>
-          </Pressable>
-        ) : (
-          <Pressable style={styles.resetButton} onPress={handleReset}>
-            <Text style={styles.resetButtonText}>Nova Comparação</Text>
-          </Pressable>
-        )}
-
-        {/* Result Card */}
-        {hasCompared && (
-          <Animated.View style={[styles.resultCard, { opacity: fadeAnim }]}>
-            <View
-              style={[
-                styles.resultHeader,
-                matches 
-                  ? styles.resultHeaderSuccess 
-                  : difference > 0 
-                    ? styles.resultHeaderWarning 
-                    : styles.resultHeaderInfo,
-              ]}>
-              <Ionicons 
-                name={matches ? 'checkmark-circle' : difference > 0 ? 'alert-circle' : 'information-circle'} 
-                size={64} 
-                color="#FFFFFF" 
-              />
-              <Text style={styles.resultTitle}>
-                {matches ? 'Confere!' : difference > 0 ? 'Não confere!' : 'Cobraram a menos!'}
-              </Text>
-            </View>
-
-            <View style={styles.resultContent}>
-              <View style={styles.resultRow}>
-                <Text style={styles.resultLabel}>Diferença:</Text>
-                <Text
-                  style={[
-                    styles.resultValue,
-                    difference > 0 ? styles.resultPositive : styles.resultNegative,
-                  ]}>
-                  {difference > 0 ? '+' : ''}
-                  {formatCurrency(Math.abs(difference))}
-                </Text>
-              </View>
-
-              {!matches && (
-                <View style={styles.messageBox}>
-                  <Text style={styles.messageText}>
-                    {difference > 0
-                      ? `O valor cobrado é ${formatCurrency(Math.abs(difference))} a mais do que devia.`
-                      : `O valor cobrado é ${formatCurrency(Math.abs(difference))} a menos do que devia.`}
-                  </Text>
-                </View>
-              )}
-
-              {matches && (
-                <View style={[styles.messageBox, styles.messageBoxSuccess]}>
-                  <Text style={styles.messageTextSuccess}>
-                    Perfeito! O valor cobrado está correto.
-                  </Text>
-                </View>
-              )}
-            </View>
-
-            {/* Share Button */}
-            <Pressable style={styles.shareButton} onPress={handleShare}>
-              <Ionicons name="share-social" size={20} color="#FFFFFF" />
-              <Text style={styles.shareButtonText}>Compartilhar Comparação</Text>
-            </Pressable>
-
-            <View style={styles.proofSection}>
-              <View style={styles.proofHeader}>
-                <Ionicons name="clipboard" size={20} color="#666666" />
-                <Text style={styles.proofTitle}>As tuas provas:</Text>
-              </View>
-              <Text style={styles.proofItem}>• Supermercado: {supermarket}</Text>
-              <Text style={styles.proofItem}>
-                • Data: {new Date().toLocaleDateString('pt-PT')}
-              </Text>
-              <Text style={styles.proofItem}>
-                • Total calculado: {formatCurrency(calculatedTotal)}
-              </Text>
-              <Text style={styles.proofItem}>
-                • Total cobrado: {formatCurrency(parseFloat(chargedTotal))}
-              </Text>
-
-              {/* Fotos do Talão */}
-              <View style={styles.photosSection}>
-                <View style={styles.photosSectionHeader}>
-                  <Ionicons name="camera" size={18} color="#666666" />
-                  <Text style={styles.photosSectionTitle}>Fotos do Talão:</Text>
-                </View>
-                
-                {receiptPhotos.length > 0 && (
-                  <View style={styles.photosGrid}>
-                    {receiptPhotos.map((uri, index) => (
-                      <Pressable
-                        key={index}
-                        style={styles.photoThumbnail}
-                        onPress={() => setSelectedPhotoIndex(index)}
-                        onLongPress={() => handleDeletePhoto(index)}>
-                        <Image source={{ uri }} style={styles.photoThumbnailImage} />
-                        <Pressable
-                          style={styles.photoDeleteButton}
-                          onPress={() => handleDeletePhoto(index)}>
-                          <Ionicons name="close-circle" size={24} color="#F44336" />
-                        </Pressable>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-
-                <Pressable style={styles.addPhotoButton} onPress={handleAddPhoto}>
-                  <Ionicons name="camera-outline" size={20} color="#2196F3" />
-                  <Text style={styles.addPhotoButtonText}>
-                    {receiptPhotos.length > 0 ? 'Adicionar Outra Foto' : 'Adicionar Foto do Talão'}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </Animated.View>
-        )}
-      </ScrollView>
-
-      {/* Modal de Visualização de Foto */}
-      <Modal
-        visible={selectedPhotoIndex !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedPhotoIndex(null)}>
-        <View style={styles.photoModalOverlay}>
-          <Pressable
-            style={styles.photoModalClose}
-            onPress={() => setSelectedPhotoIndex(null)}>
-            <Ionicons name="close" size={32} color="#FFFFFF" />
-          </Pressable>
-          {selectedPhotoIndex !== null && (
-            <Image
-              source={{ uri: receiptPhotos[selectedPhotoIndex] }}
-              style={styles.photoModalImage}
-              contentFit="contain"
+    <Screen
+      header={<AppHeader title="Conferir talão" subtitle={cart.supermarket} back={back} />}
+      footer={
+        showingResult ? (
+          <View style={styles.footerRow}>
+            <Button title="Partilhar" icon="share-outline" variant="secondary" onPress={share} style={styles.flex} />
+            <Button
+              title="Concluir"
+              icon="checkmark"
+              onPress={() => router.dismissTo(ROUTES.home)}
+              style={styles.flex}
             />
-          )}
+          </View>
+        ) : (
+          <Button title={comparison ? 'Conferir de novo' : 'Conferir'} icon="checkmark-done" onPress={compare} />
+        )
+      }
+    >
+      <Card>
+        <Text style={styles.label}>Total dos teus produtos</Text>
+        <Money value={cart.total} size="money" />
+        <Text style={styles.caption}>
+          {productCount} {productCount === 1 ? 'produto' : 'produtos'} · {formatShortDate(cart.date)}
+        </Text>
+      </Card>
+
+      <TextField
+        label="Quanto pagaste na caixa?"
+        helper="Vê o total no talão e escreve-o aqui."
+        placeholder="Ex.: 12 500"
+        variant="money"
+        value={charged}
+        onChangeText={(text) => {
+          setCharged(text);
+          setError(null);
+        }}
+        error={error}
+        returnKeyType="done"
+        onSubmitEditing={compare}
+      />
+
+      {showingResult && comparison ? <Result comparison={comparison} /> : null}
+
+      <SectionHeader title="Fotos do talão" />
+      <Text style={styles.caption}>Guarda uma foto do talão como prova, caso precises de reclamar.</Text>
+      {photos.length ? (
+        <View style={styles.photos}>
+          {photos.map((uri, index) => (
+            <View key={uri} style={styles.photo}>
+              <Pressable
+                onPress={() => setViewPhoto(uri)}
+                accessibilityRole="imagebutton"
+                accessibilityLabel={`Ver foto ${index + 1} do talão`}
+                style={StyleSheet.absoluteFill}
+              >
+                <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+              </Pressable>
+              <IconButton
+                icon="close"
+                label={`Remover foto ${index + 1}`}
+                color="#FFFFFF"
+                size={20}
+                onPress={() => removePhoto(index)}
+                style={styles.photoRemove}
+              />
+            </View>
+          ))}
         </View>
-      </Modal>
+      ) : null}
+      <Button
+        title={photos.length ? 'Adicionar outra foto' : 'Adicionar foto do talão'}
+        icon="camera-outline"
+        variant="ghost"
+        onPress={() => setPhotoSheet(true)}
+      />
+
+      <Sheet visible={photoSheet} onClose={() => setPhotoSheet(false)} title="Foto do talão">
+        <Card padding="none">
+          <ListItem icon="camera-outline" title="Tirar foto" divider onPress={() => addPhoto('camera')} />
+          <ListItem icon="images-outline" title="Escolher das fotos" onPress={() => addPhoto('library')} />
+        </Card>
+      </Sheet>
+      <ImageViewer uri={viewPhoto} onClose={() => setViewPhoto(null)} />
+    </Screen>
+  );
+}
+
+function Result({ comparison }: { comparison: Comparison }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const outcome = outcomeOf(comparison);
+  const amount = Math.abs(comparison.difference);
+  const view: Record<Outcome, { icon: IconName; tone: 'success' | 'danger' | 'warning'; title: string; text: string }> =
+    {
+      match: {
+        icon: 'checkmark-circle',
+        tone: 'success',
+        title: 'Está certo',
+        text: 'O valor cobrado é igual ao total dos teus produtos.',
+      },
+      over: {
+        icon: 'alert-circle',
+        tone: 'danger',
+        title: 'Cobraram a mais',
+        text: 'Mostra o talão na caixa e pede para corrigirem.',
+      },
+      under: {
+        icon: 'information-circle',
+        tone: 'warning',
+        title: 'Cobraram a menos',
+        text: 'Confirma se algum produto ficou por passar na caixa.',
+      },
+    };
+  const { icon, tone, title, text } = view[outcome];
+  const soft = {
+    success: theme.colors.successSoft,
+    danger: theme.colors.dangerSoft,
+    warning: theme.colors.warningSoft,
+  }[tone];
+
+  return (
+    <View style={[styles.result, { backgroundColor: soft }]} accessibilityLiveRegion="polite">
+      <Ionicons name={icon} size={56} color={theme.colors[tone]} />
+      <Text style={[styles.resultTitle, { color: theme.colors[tone] }]}>{title}</Text>
+      {outcome !== 'match' ? (
+        <View style={styles.resultAmount}>
+          <Text style={styles.label}>Diferença</Text>
+          <Money value={amount} size="title" tone={tone} />
+        </View>
+      ) : null}
+      <Text style={styles.resultText}>{text}</Text>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-  },
-  header: {
-    backgroundColor: '#2196F3',
-    paddingTop: 50,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-  },
-  backButton: {
-    marginBottom: 10,
-  },
-  backButtonText: {
-    fontSize: 28,
-    color: '#FFFFFF',
-  },
-  headerContent: {
-    gap: 4,
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  headerSubtitle: {
-    fontSize: 16,
-    color: 'rgba(255, 255, 255, 0.9)',
-  },
-  content: {
-    flex: 1,
-  },
-  contentContainer: {
-    padding: 20,
-    gap: 16,
-  },
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 20,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    flex: { flex: 1 },
+    footerRow: { flexDirection: 'row', gap: t.space.sm },
+    label: { ...t.type.footnote, fontWeight: '600', color: t.colors.textMuted },
+    caption: { ...t.type.footnote, color: t.colors.textMuted },
+    result: { alignItems: 'center', gap: t.space.xs, padding: t.space.lg, borderRadius: t.radius.lg },
+    resultTitle: { ...t.type.title, textAlign: 'center' },
+    resultAmount: { alignItems: 'center' },
+    resultText: { ...t.type.body, color: t.colors.text, textAlign: 'center' },
+    photos: { flexDirection: 'row', flexWrap: 'wrap', gap: t.space.sm },
+    photo: {
+      width: 104,
+      height: 104,
+      borderRadius: t.radius.md,
+      overflow: 'hidden',
+      backgroundColor: t.colors.surfaceMuted,
     },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  cardLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#666666',
-    marginBottom: 12,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  calculatedAmount: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#2196F3',
-    marginBottom: 8,
-  },
-  cardDescription: {
-    fontSize: 14,
-    color: '#999999',
-  },
-  input: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#333333',
-    borderBottomWidth: 2,
-    borderBottomColor: '#E0E0E0',
-    paddingVertical: 8,
-    marginBottom: 8,
-  },
-  compareButton: {
-    backgroundColor: '#2196F3',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-  },
-  compareButtonDisabled: {
-    backgroundColor: '#CCCCCC',
-  },
-  compareButtonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  resetButton: {
-    backgroundColor: '#F5F5F5',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 8,
-    borderWidth: 2,
-    borderColor: '#2196F3',
-  },
-  resetButtonText: {
-    color: '#2196F3',
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  resultCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    overflow: 'hidden',
-    marginTop: 8,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.15,
-    shadowRadius: 8,
-    elevation: 5,
-  },
-  resultHeader: {
-    padding: 24,
-    alignItems: 'center',
-  },
-  resultHeaderSuccess: {
-    backgroundColor: '#4CAF50',
-  },
-  resultHeaderWarning: {
-    backgroundColor: '#FF9800',
-  },
-  resultHeaderInfo: {
-    backgroundColor: '#2196F3',
-  },
-  resultIcon: {
-    fontSize: 64,
-    marginBottom: 12,
-  },
-  resultTitle: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  resultContent: {
-    padding: 20,
-  },
-  resultRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  resultLabel: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: '#666666',
-  },
-  resultValue: {
-    fontSize: 24,
-    fontWeight: 'bold',
-  },
-  resultPositive: {
-    color: '#F44336',
-  },
-  resultNegative: {
-    color: '#4CAF50',
-  },
-  messageBox: {
-    backgroundColor: '#FFF3E0',
-    borderLeftWidth: 4,
-    borderLeftColor: '#FF9800',
-    padding: 16,
-    borderRadius: 8,
-  },
-  messageBoxSuccess: {
-    backgroundColor: '#E8F5E9',
-    borderLeftColor: '#4CAF50',
-  },
-  messageText: {
-    fontSize: 16,
-    color: '#E65100',
-    lineHeight: 24,
-  },
-  messageTextSuccess: {
-    fontSize: 16,
-    color: '#2E7D32',
-    lineHeight: 24,
-  },
-  shareButton: {
-    backgroundColor: '#25D366',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    padding: 16,
-    marginHorizontal: 20,
-    marginVertical: 16,
-    borderRadius: 12,
-  },
-  shareButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  proofSection: {
-    backgroundColor: '#F5F5F5',
-    padding: 20,
-    gap: 8,
-  },
-  proofHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 8,
-  },
-  proofTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333333',
-  },
-  proofItem: {
-    fontSize: 14,
-    color: '#666666',
-    lineHeight: 20,
-  },
-  photosSection: {
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
-  },
-  photosSectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 12,
-  },
-  photosSectionTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#666666',
-  },
-  photosGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 12,
-  },
-  photoThumbnail: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  photoThumbnailImage: {
-    width: '100%',
-    height: '100%',
-  },
-  photoDeleteButton: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-  },
-  addPhotoButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    borderWidth: 2,
-    borderColor: '#2196F3',
-    borderStyle: 'dashed',
-  },
-  addPhotoButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#2196F3',
-  },
-  photoModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.95)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  photoModalClose: {
-    position: 'absolute',
-    top: 50,
-    right: 20,
-    zIndex: 10,
-    padding: 8,
-  },
-  photoModalImage: {
-    width: '100%',
-    height: '100%',
-  },
-});
+    photoRemove: { position: 'absolute', top: 2, right: 2, backgroundColor: 'rgba(0, 0, 0, 0.55)', borderRadius: 22 },
+  });

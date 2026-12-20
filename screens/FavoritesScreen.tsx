@@ -1,639 +1,293 @@
+import { router, useFocusEffect, type Href } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { FlatList, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { LineChart } from 'react-native-chart-kit';
+
+import {
+  AppHeader,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  IconButton,
+  Money,
+  Screen,
+  SegmentedControl,
+  Sheet,
+  SkeletonList,
+} from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { FavoriteProduct, FavoritesService } from '@/services/FavoritesService';
 import { ShoppingListService } from '@/services/ShoppingListService';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { formatShortDate } from '@/utils/date';
+import { formatKz } from '@/utils/price';
+import { ROUTES } from '@/utils/routes';
+import { showToast } from '@/utils/toast';
 
-import React, { useEffect, useState } from 'react';
-import {
-    ActivityIndicator,
-    Alert,
-    Dimensions,
-    ScrollView,
-    StyleSheet,
-    Text,
-    TouchableOpacity,
-    View,
-} from 'react-native';
-import { LineChart } from 'react-native-chart-kit';
-import { goBackOr, ROUTES } from '@/utils/routes';
+type Filter = 'all' | 'starred';
+
+const FILTERS = [
+  { value: 'all', label: 'Todos' },
+  { value: 'starred', label: 'Com estrela' },
+] as const;
+
+/** Os gráficos pedem a cor como função da opacidade: converte um token "#RRGGBB" em rgba. */
+const withOpacity = (hex: string) => (opacity = 1) => {
+  const value = parseInt(hex.slice(1, 7), 16);
+  return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${opacity})`;
+};
+
+/** O histórico vem do mais recente para o mais antigo; a tendência e o gráfico precisam da ordem do tempo. */
+const chronological = (product: FavoriteProduct) => [...product.priceHistory].reverse();
+
+const TREND = {
+  up: { label: 'A subir', tone: 'danger' },
+  down: { label: 'A descer', tone: 'success' },
+  stable: { label: 'Estável', tone: 'neutral' },
+} as const;
 
 export default function FavoritesScreen() {
-  const [favorites, setFavorites] = useState<FavoriteProduct[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedProduct, setSelectedProduct] = useState<FavoriteProduct | null>(null);
-  const [showOnlyStarred, setShowOnlyStarred] = useState(false);
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const { width } = useWindowDimensions();
 
-  useEffect(() => {
-    loadFavorites();
-  }, []);
+  const [favorites, setFavorites] = useState<FavoriteProduct[] | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [selected, setSelected] = useState<FavoriteProduct | null>(null);
 
-  const loadFavorites = async () => {
-    setLoading(true);
-    const data = await FavoritesService.detectFrequentProducts(2); // Mínimo 2 compras
-    setFavorites(data);
-    setLoading(false);
-  };
+  useFocusEffect(
+    useCallback(() => {
+      // Mínimo de 2 compras para um produto contar como frequente
+      void FavoritesService.detectFrequentProducts(2).then(setFavorites);
+    }, [])
+  );
 
   const handleToggleFavorite = async (product: FavoriteProduct) => {
-    // Atualizar imediatamente no estado local para resposta instantânea
-    setFavorites(prevFavorites =>
-      prevFavorites.map(p =>
-        p.name === product.name
-          ? { ...p, isMarkedFavorite: !p.isMarkedFavorite }
-          : p
-      )
+    // Muda logo no ecrã; o armazenamento atualiza a seguir
+    setFavorites((current) =>
+      current?.map((p) => (p.name === product.name ? { ...p, isMarkedFavorite: !p.isMarkedFavorite } : p)) ?? null
     );
-    
-    // Atualizar no storage em background
     await FavoritesService.toggleFavorite(product.name);
   };
 
-  const handleAddToShoppingList = async (product: FavoriteProduct) => {
+  const handleAddToList = async (product: FavoriteProduct) => {
     try {
       await ShoppingListService.addItem(product.name, 1);
-      Alert.alert('Sucesso', `${product.name} adicionado à lista de compras!`);
-    } catch (error) {
-      Alert.alert('Erro', 'Não foi possível adicionar à lista');
+      showToast(`${product.name} está na lista`, {
+        tone: 'success',
+        action: { label: 'Ver lista', onPress: () => router.push(ROUTES.shoppingList as Href) },
+      });
+    } catch {
+      showToast('Não foi possível pôr na lista. Tenta de novo.', { tone: 'danger' });
     }
   };
 
   const handleViewEvolution = async (product: FavoriteProduct) => {
     const evolution = await FavoritesService.getPriceEvolution(product.name, 6);
     if (evolution.length === 0) {
-      Alert.alert('Sem Dados', 'Não há histórico suficiente para mostrar a evolução de preço.');
+      showToast('Ainda não há preços suficientes para ver a evolução.');
       return;
     }
-    setSelectedProduct(product);
+    setSelected(product);
   };
 
-  const getTrendIcon = (product: FavoriteProduct) => {
-    const trend = FavoritesService.calculatePriceTrend(product.priceHistory);
-    if (trend === 'up') return '📈';
-    if (trend === 'down') return '📉';
-    return '➖';
-  };
-
-  const getTrendColor = (product: FavoriteProduct) => {
-    const trend = FavoritesService.calculatePriceTrend(product.priceHistory);
-    if (trend === 'up') return '#f44336';
-    if (trend === 'down') return '#4CAF50';
-    return '#9E9E9E';
-  };
-
-  const getFrequencyColor = (percentage: number) => {
-    if (percentage >= 70) return '#4CAF50'; // Verde
-    if (percentage >= 40) return '#FF9800'; // Laranja
-    return '#2196F3'; // Azul
-  };
-
-  const renderHeader = () => (
-    <View style={styles.header}>
-      <TouchableOpacity onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
-        <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-      </TouchableOpacity>
-      <Text style={styles.headerTitle}>Favoritos</Text>
-      <TouchableOpacity 
-        onPress={() => setShowOnlyStarred(!showOnlyStarred)}
-        style={styles.filterButton}>
-        <Ionicons 
-          name={showOnlyStarred ? "star" : "star-outline"} 
-          size={24} 
-          color="#FFFFFF" 
-        />
-      </TouchableOpacity>
-    </View>
-  );
-
-  const renderPriceEvolutionChart = () => {
-    if (!selectedProduct) return null;
-
-    const evolution = selectedProduct.priceHistory.slice(-10); // Últimos 10 pontos
-    if (evolution.length < 2) {
-      return (
-        <View style={styles.chartContainer}>
-          <Text style={styles.noDataText}>Dados insuficientes para gráfico</Text>
-        </View>
-      );
+  const renderChart = (product: FavoriteProduct) => {
+    const points = chronological(product).slice(-10);
+    if (points.length < 2) {
+      return <Text style={styles.muted}>Precisas de mais compras deste produto para ver o gráfico.</Text>;
     }
-
-    const data = {
-      labels: evolution.map((_, index) => 
-        index === 0 ? 'Início' : index === evolution.length - 1 ? 'Atual' : ''
-      ),
-      datasets: [
-        {
-          data: evolution.map(e => e.price),
-          color: (opacity = 1) => `rgba(33, 150, 243, ${opacity})`,
-          strokeWidth: 2,
-        },
-      ],
-    };
-
+    const chartWidth = Math.min(width, 640) - theme.space.lg * 2;
     return (
-      <View style={styles.chartContainer}>
-        <View style={styles.chartHeader}>
-          <TouchableOpacity onPress={() => setSelectedProduct(null)} style={{ marginRight: 12 }}>
-            <Ionicons name="close" size={28} color="#666" />
-          </TouchableOpacity>
-          <Text style={styles.chartTitle}>{selectedProduct.name}</Text>
-        </View>
-
-        <LineChart
-          data={data}
-          width={Dimensions.get('window').width - 40}
-          height={220}
-          chartConfig={{
-            backgroundColor: '#ffffff',
-            backgroundGradientFrom: '#ffffff',
-            backgroundGradientTo: '#ffffff',
-            decimalPlaces: 0,
-            color: (opacity = 1) => `rgba(33, 150, 243, ${opacity})`,
-            labelColor: (opacity = 1) => `rgba(0, 0, 0, ${opacity})`,
-            style: {
-              borderRadius: 16,
-            },
-            propsForDots: {
-              r: '4',
-              strokeWidth: '2',
-              stroke: '#2196F3',
-            },
-          }}
-          bezier
-          style={styles.chart}
-        />
-
-        <View style={styles.chartStats}>
-          <View style={styles.statItem}>
-            <Text style={styles.statLabel}>Média</Text>
-            <Text style={styles.statValue}>{selectedProduct.averagePrice} Kz</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statLabel}>Mínimo</Text>
-            <Text style={[styles.statValue, { color: '#4CAF50' }]}>
-              {selectedProduct.lowestPrice} Kz
-            </Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statLabel}>Máximo</Text>
-            <Text style={[styles.statValue, { color: '#f44336' }]}>
-              {selectedProduct.highestPrice} Kz
-            </Text>
-          </View>
-        </View>
-
-        <Text style={styles.chartFooter}>
-          Última compra: {new Date(selectedProduct.lastPurchaseDate).toLocaleDateString('pt-AO')} - {selectedProduct.lastPrice} Kz
-        </Text>
-      </View>
+      <LineChart
+        data={{
+          labels: points.map((_, index) => (index === 0 ? 'Início' : index === points.length - 1 ? 'Agora' : '')),
+          datasets: [{ data: points.map((p) => p.price), color: withOpacity(theme.colors.primary), strokeWidth: 2 }],
+        }}
+        width={chartWidth}
+        height={220}
+        chartConfig={{
+          backgroundColor: theme.colors.surface,
+          backgroundGradientFrom: theme.colors.surface,
+          backgroundGradientTo: theme.colors.surface,
+          decimalPlaces: 0,
+          color: withOpacity(theme.colors.primary),
+          labelColor: withOpacity(theme.colors.textMuted),
+          propsForDots: { r: '4', strokeWidth: '2', stroke: theme.colors.primary },
+          propsForBackgroundLines: { strokeDasharray: '', stroke: theme.colors.divider },
+        }}
+        bezier
+        style={styles.chart}
+      />
     );
   };
 
-  if (loading) {
+  const renderProduct = ({ item }: { item: FavoriteProduct }) => {
+    const trend = TREND[FavoritesService.calculatePriceTrend(chronological(item))];
     return (
-      <View style={styles.container}>
-        {renderHeader()}
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#2196F3" />
-          <Text style={styles.loadingText}>Analisando seu histórico...</Text>
-        </View>
-      </View>
-    );
-  }
-
-  if (selectedProduct) {
-    return (
-      <View style={styles.container}>
-        {renderHeader()}
-        <ScrollView>
-          {renderPriceEvolutionChart()}
-        </ScrollView>
-      </View>
-    );
-  }
-
-  if (favorites.length === 0) {
-    return (
-      <View style={styles.container}>
-        {renderHeader()}
-        <View style={styles.emptyContainer}>
-          <Ionicons name="cube-outline" size={80} color="#BDBDBD" />
-          <Text style={styles.emptyTitle}>Nenhum Produto Frequente</Text>
-          <Text style={styles.emptyText}>
-            Adicione mais carrinhos para que possamos detectar seus produtos favoritos automaticamente.
-          </Text>
-          <View style={styles.emptyHintBox}>
-            <Ionicons name="bulb-outline" size={16} color="#2196F3" />
-            <Text style={styles.emptyHint}>
-              Produtos aparecem aqui após serem comprados pelo menos 2 vezes
+      <Card>
+        <View style={styles.titleRow}>
+          <View style={styles.titleTexts}>
+            <Text style={styles.name} numberOfLines={2}>
+              {item.name}
+            </Text>
+            <Text style={styles.muted}>
+              Em {item.frequency} de {item.totalPurchases} compras ({item.frequencyPercentage}%)
             </Text>
           </View>
+          <IconButton
+            icon={item.isMarkedFavorite ? 'star' : 'star-outline'}
+            label={item.isMarkedFavorite ? 'Tirar a estrela' : 'Marcar com estrela'}
+            color={item.isMarkedFavorite ? theme.colors.warning : theme.colors.textSubtle}
+            onPress={() => handleToggleFavorite(item)}
+          />
         </View>
-      </View>
-    );
-  }
 
-  // Filtrar produtos se necessário
-  const displayedFavorites = showOnlyStarred 
-    ? favorites.filter(p => p.isMarkedFavorite)
-    : favorites;
+        <View style={styles.stats}>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Último preço</Text>
+            <Money value={item.lastPrice} size="bodyStrong" />
+          </View>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Preço médio</Text>
+            <Money value={item.averagePrice} size="bodyStrong" />
+          </View>
+          <View style={styles.stat}>
+            <Text style={styles.statLabel}>Tendência</Text>
+            <Badge label={trend.label} tone={trend.tone} />
+          </View>
+        </View>
 
-  if (displayedFavorites.length === 0 && showOnlyStarred) {
-    return (
-      <View style={styles.container}>
-        {renderHeader()}
-        <View style={styles.emptyContainer}>
-          <Ionicons name="star-outline" size={80} color="#BDBDBD" />
-          <Text style={styles.emptyTitle}>Nenhum Favorito Marcado</Text>
-          <Text style={styles.emptyText}>
-            Toca na estrela nos produtos para marcá-los como favoritos.
+        {item.lowestPrice !== item.highestPrice ? (
+          <Text style={styles.muted}>
+            Pagaste entre {formatKz(item.lowestPrice)} e {formatKz(item.highestPrice)}
           </Text>
+        ) : null}
+
+        <View style={styles.actions}>
+          <Button
+            title="Ver preços"
+            icon="stats-chart-outline"
+            variant="secondary"
+            size="small"
+            onPress={() => handleViewEvolution(item)}
+            style={styles.action}
+          />
+          <Button
+            title="Pôr na lista"
+            icon="add"
+            variant="secondary"
+            size="small"
+            onPress={() => handleAddToList(item)}
+            style={styles.action}
+          />
         </View>
-      </View>
+      </Card>
     );
-  }
+  };
+
+  const displayed = filter === 'starred' ? (favorites ?? []).filter((p) => p.isMarkedFavorite) : (favorites ?? []);
+  const hasFavorites = !!favorites && favorites.length > 0;
 
   return (
-    <View style={styles.container}>
-      {renderHeader()}
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        {/* Header Info */}
-        {!showOnlyStarred && (
-          <View style={styles.infoCard}>
-            <Ionicons name="bulb" size={20} color="#1976D2" style={{ marginRight: 8 }} />
-            <Text style={styles.infoText}>
-              Produtos detectados automaticamente com base nos seus últimos 10 carrinhos
+    <Screen
+      scroll={false}
+      padded={false}
+      header={
+        <AppHeader title="Favoritos" back backFallback={ROUTES.more as Href}>
+          {hasFavorites ? (
+            <SegmentedControl
+              options={FILTERS}
+              value={filter}
+              onChange={setFilter}
+              accessibilityLabel="Mostrar produtos"
+            />
+          ) : null}
+        </AppHeader>
+      }
+    >
+      {favorites === null ? (
+        <View style={styles.padded}>
+          <SkeletonList rows={4} />
+        </View>
+      ) : !hasFavorites ? (
+        <EmptyState
+          icon="heart-outline"
+          title="Ainda não há favoritos"
+          message="Os produtos que compras pelo menos 2 vezes aparecem aqui sozinhos. Continua a registar as tuas compras."
+        />
+      ) : (
+        <FlatList
+          data={displayed}
+          keyExtractor={(item) => item.name}
+          renderItem={renderProduct}
+          contentContainerStyle={styles.list}
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            <Text style={styles.intro}>
+              {filter === 'starred'
+                ? 'Só os produtos que marcaste com estrela.'
+                : 'Produtos que mais aparecem nas tuas últimas 10 compras. Toca na estrela para marcar os teus preferidos.'}
+            </Text>
+          }
+          ListEmptyComponent={
+            <EmptyState
+              icon="star-outline"
+              title="Nenhum produto com estrela"
+              message="Toca na estrela de um produto para o marcar como favorito."
+              action={{ label: 'Ver todos', onPress: () => setFilter('all') }}
+            />
+          }
+        />
+      )}
+
+      <Sheet
+        visible={!!selected}
+        onClose={() => setSelected(null)}
+        title={selected?.name}
+        subtitle="Evolução do preço"
+      >
+        {selected ? (
+          <View style={styles.sheetBody}>
+            {renderChart(selected)}
+            <View style={styles.stats}>
+              <View style={styles.stat}>
+                <Text style={styles.statLabel}>Média</Text>
+                <Money value={selected.averagePrice} size="bodyStrong" />
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statLabel}>Mais baixo</Text>
+                <Money value={selected.lowestPrice} size="bodyStrong" tone="success" />
+              </View>
+              <View style={styles.stat}>
+                <Text style={styles.statLabel}>Mais alto</Text>
+                <Money value={selected.highestPrice} size="bodyStrong" tone="danger" />
+              </View>
+            </View>
+            <Text style={styles.muted}>
+              Última compra: {formatShortDate(selected.lastPurchaseDate)} por {formatKz(selected.lastPrice)}
             </Text>
           </View>
-        )}
-
-        {showOnlyStarred && (
-          <View style={styles.infoCard}>
-            <Ionicons name="star" size={20} color="#F57C00" style={{ marginRight: 8 }} />
-            <Text style={styles.infoText}>
-              Exibindo apenas produtos marcados como favoritos
-            </Text>
-          </View>
-        )}
-
-        {/* Lista de Favoritos */}
-        {displayedFavorites.map((product, index) => (
-          <View key={index} style={styles.productCard}>
-            {/* Header do Card */}
-            <View style={styles.productHeader}>
-              <View style={styles.productTitleContainer}>
-                <Text style={styles.productName}>{product.name}</Text>
-                {product.isMarkedFavorite && (
-                  <View style={styles.favoriteBadge}>
-                    <Ionicons name="star" size={10} color="#F57C00" />
-                    <Text style={styles.favoriteBadgeText}> Favorito</Text>
-                  </View>
-                )}
-              </View>
-              <TouchableOpacity
-                onPress={() => handleToggleFavorite(product)}
-                style={styles.favoriteButton}
-              >
-                <Ionicons 
-                  name={product.isMarkedFavorite ? 'star' : 'star-outline'} 
-                  size={24} 
-                  color={product.isMarkedFavorite ? '#FFC107' : '#757575'} 
-                />
-              </TouchableOpacity>
-            </View>
-
-            {/* Frequência */}
-            <View style={styles.frequencyContainer}>
-              <View
-                style={[
-                  styles.frequencyBadge,
-                  { backgroundColor: getFrequencyColor(product.frequencyPercentage) },
-                ]}
-              >
-                <Text style={styles.frequencyText}>
-                  {product.frequency} de {product.totalPurchases} carrinhos ({product.frequencyPercentage}%)
-                </Text>
-              </View>
-            </View>
-
-            {/* Preços */}
-            <View style={styles.pricesContainer}>
-              <View style={styles.priceItem}>
-                <Text style={styles.priceLabel}>Último Preço</Text>
-                <Text style={styles.priceValue}>{product.lastPrice} Kz</Text>
-              </View>
-              <View style={styles.priceItem}>
-                <Text style={styles.priceLabel}>Preço Médio</Text>
-                <Text style={styles.priceValue}>{product.averagePrice} Kz</Text>
-              </View>
-              <View style={styles.priceItem}>
-                <Text style={styles.priceLabel}>Tendência</Text>
-                <Text style={[styles.priceValue, { color: getTrendColor(product) }]}>
-                  {getTrendIcon(product)}
-                </Text>
-              </View>
-            </View>
-
-            {/* Variação de Preço */}
-            {product.lowestPrice !== product.highestPrice && (
-              <View style={styles.rangeContainer}>
-                <Text style={styles.rangeText}>
-                  Variação: {product.lowestPrice} Kz - {product.highestPrice} Kz
-                </Text>
-              </View>
-            )}
-
-            {/* Ações */}
-            <View style={styles.actionsContainer}>
-              <TouchableOpacity
-                style={[styles.actionButton, styles.evolutionButton]}
-                onPress={() => handleViewEvolution(product)}
-              >
-                <Ionicons name="bar-chart" size={16} color="white" style={{ marginRight: 4 }} />
-                <Text style={styles.actionButtonText}>Ver Evolução</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.actionButton, styles.addButton]}
-                onPress={() => handleAddToShoppingList(product)}
-              >
-                <Ionicons name="add-circle" size={16} color="white" style={{ marginRight: 4 }} />
-                <Text style={styles.actionButtonText}>Lista</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ))}
-      </ScrollView>
-    </View>
+        ) : null}
+      </Sheet>
+    </Screen>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f5f5f5',
-  },
-  header: {
-    backgroundColor: '#2196F3',
-    paddingTop: 50,
-    paddingBottom: 16,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 4,
-  },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  filterButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  scrollContent: {
-    padding: 16,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#f5f5f5',
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666',
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 32,
-    backgroundColor: '#f5f5f5',
-  },
-  emptyTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333',
-    marginTop: 16,
-    marginBottom: 8,
-  },
-  emptyText: {
-    fontSize: 16,
-    color: '#666',
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  emptyHintBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E3F2FD',
-    padding: 12,
-    borderRadius: 8,
-    marginTop: 8,
-  },
-  emptyHint: {
-    fontSize: 14,
-    color: '#2196F3',
-    marginLeft: 8,
-    flex: 1,
-  },
-  infoCard: {
-    flexDirection: 'row',
-    backgroundColor: '#E3F2FD',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  infoText: {
-    flex: 1,
-    fontSize: 13,
-    color: '#1976D2',
-  },
-  productCard: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  productHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  productTitleContainer: {
-    flex: 1,
-  },
-  productName: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
-    marginBottom: 4,
-  },
-  favoriteBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#FFF3E0',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 4,
-    alignSelf: 'flex-start',
-  },
-  favoriteBadgeText: {
-    fontSize: 11,
-    color: '#F57C00',
-    fontWeight: '600',
-  },
-  favoriteButton: {
-    padding: 4,
-  },
-  frequencyContainer: {
-    marginBottom: 12,
-  },
-  frequencyBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 6,
-    alignSelf: 'flex-start',
-  },
-  frequencyText: {
-    color: 'white',
-    fontSize: 13,
-    fontWeight: '600',
-  },
-  pricesContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  priceItem: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  priceLabel: {
-    fontSize: 11,
-    color: '#666',
-    marginBottom: 2,
-  },
-  priceValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  rangeContainer: {
-    backgroundColor: '#f5f5f5',
-    padding: 8,
-    borderRadius: 6,
-    marginBottom: 12,
-  },
-  rangeText: {
-    fontSize: 12,
-    color: '#666',
-    textAlign: 'center',
-  },
-  actionsContainer: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  actionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    paddingVertical: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  evolutionButton: {
-    backgroundColor: '#2196F3',
-  },
-  addButton: {
-    backgroundColor: '#4CAF50',
-  },
-  actionButtonText: {
-    color: 'white',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  // Gráfico
-  chartContainer: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 16,
-    margin: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  chartHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  chartTitle: {
-    flex: 1,
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  chart: {
-    marginVertical: 8,
-    borderRadius: 16,
-  },
-  chartStats: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    marginTop: 16,
-    paddingTop: 16,
-    borderTopWidth: 1,
-    borderTopColor: '#e0e0e0',
-  },
-  statItem: {
-    alignItems: 'center',
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#666',
-    marginBottom: 4,
-  },
-  statValue: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    color: '#333',
-  },
-  chartFooter: {
-    marginTop: 12,
-    fontSize: 12,
-    color: '#666',
-    textAlign: 'center',
-  },
-  noDataText: {
-    textAlign: 'center',
-    color: '#999',
-    fontSize: 14,
-    padding: 20,
-  },
-});
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    padded: { padding: t.space.md },
+    list: { padding: t.space.md, gap: t.space.sm, paddingBottom: t.space.xxl },
+    intro: { ...t.type.footnote, color: t.colors.textMuted, marginBottom: t.space.xxs },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
+    titleTexts: { flex: 1, gap: 2 },
+    name: { ...t.type.bodyStrong, color: t.colors.text, textTransform: 'capitalize' },
+    muted: { ...t.type.footnote, color: t.colors.textMuted },
+    stats: { flexDirection: 'row', gap: t.space.sm },
+    stat: { flex: 1, gap: t.space.xxs },
+    statLabel: { ...t.type.caption, color: t.colors.textMuted },
+    actions: { flexDirection: 'row', gap: t.space.xs },
+    action: { flex: 1 },
+    chart: { borderRadius: t.radius.md, marginLeft: -t.space.xs },
+    sheetBody: { gap: t.space.md },
+  });

@@ -30,7 +30,7 @@ export default function MoreScreen() {
       subtitle: access?.state === 'premium' ? 'Ativo' : 'Ver planos e pagamento',
       href: ROUTES.premium,
     },
-    { icon: 'settings-outline', title: 'Definições', subtitle: 'Cópia de segurança, dados e som', href: ROUTES.settings },
+    { icon: 'settings-outline', title: 'Definições', subtitle: 'Cópia de segurança e dados', href: ROUTES.settings },
     { icon: 'chatbubble-ellipses-outline', title: 'Ajuda e contacto', subtitle: 'Fala connosco', href: ROUTES.contact },
   ];
 

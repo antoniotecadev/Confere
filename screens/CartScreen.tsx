@@ -1,1378 +1,677 @@
-import { VoiceButton, VoiceStatus } from '@/components/ui/VoiceButton';
-import { requireEditAccess } from '@/utils/paywall';
-import { addProductRoute, cartRoute, checkCartRoute, goBackOr, ROUTES } from '@/utils/routes';
-import { Cart, CartItem, CartsStorage } from '@/utils/carts-storage';
-import { extractPrice, parsePrice, parseSpokenItem } from '@/utils/price';
-import { getSupermarketLogo, supermarkets } from '@/utils/supermarkets';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  Animated,
-  FlatList,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import {
+  AppHeader,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  IconButton,
+  ImageViewer,
+  Money,
+  Screen,
+  SectionHeader,
+  Sheet,
+  SkeletonList,
+  TextField,
+  VoiceButton,
+  VoiceStatus,
+} from '@/components/ui';
+import type { Theme } from '@/constants/theme';
+import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { useVoiceInput } from '@/hooks/use-voice-input';
+import { CartsStorage, type Cart, type CartItem } from '@/utils/carts-storage';
+import { formatShortDate } from '@/utils/date';
+import { requireEditAccess } from '@/utils/paywall';
+import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
+import { addProductRoute, checkCartRoute, ROUTES } from '@/utils/routes';
+import { getSupermarketLogo } from '@/utils/supermarkets';
+import { showToast } from '@/utils/toast';
+
+const QUICK_PRICES = [100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 5000];
+/** Tempo para "Desfazer" antes de apagar de vez a foto de um produto removido. */
+const UNDO_MS = 6000;
+
+const totalOf = (items: CartItem[]) => items.reduce((sum, item) => sum + item.price * item.quantity, 0);
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+interface EditDraft {
+  item: CartItem;
+  name: string;
+  price: string;
+  quantity: number;
+  nameError: string | null;
+}
 
 export default function CartScreen() {
-  const router = useRouter();
-  const params = useLocalSearchParams();
-  const [cartId, setCartId] = useState<string | undefined>(params.id as string | undefined);
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const params = useLocalSearchParams<{ id: string }>();
+  const cartId = String(params.id);
 
-  const [supermarket, setSupermarket] = useState('');
-  const [items, setItems] = useState<CartItem[]>([]);
-  const [total, setTotal] = useState(0);
-  const [dailyBudget, setDailyBudget] = useState<number | undefined>(undefined);
-  const [showSupermarketModal, setShowSupermarketModal] = useState(false);
-  const [editingItem, setEditingItem] = useState<CartItem | null>(null);
-  const [editModalVisible, setEditModalVisible] = useState(false);
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [imageModalVisible, setImageModalVisible] = useState(false);
+  // undefined = a carregar; null = não existe
+  const [cart, setCart] = useState<Cart | null | undefined>(undefined);
+  const items = cart?.items ?? [];
 
-  // Definição de preço inline (sem navegação)
-  const [pricingItemId, setPricingItemId] = useState<string | null>(null);
-  const [inlinePrice, setInlinePrice] = useState('');
-  const QUICK_PRICES = [100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 5000];
+  // Adição rápida
+  const [quickName, setQuickName] = useState('');
+  const [quickPrice, setQuickPrice] = useState('');
+  const [quickField, setQuickField] = useState<'name' | 'price'>('name');
+  const [quickError, setQuickError] = useState<string | null>(null);
 
-  // Adição rápida inline
-  const [newItemDraft, setNewItemDraft] = useState<{ name: string; price: string } | null>(null);
-  const [draftFocusedField, setDraftFocusedField] = useState<'name' | 'price'>('name');
+  const [editing, setEditing] = useState<EditDraft | null>(null);
+  const [pricing, setPricing] = useState<CartItem | null>(null);
+  const [priceInput, setPriceInput] = useState('');
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [viewImage, setViewImage] = useState<string | null>(null);
 
-  // ── Animação scroll-aware do header e footer ──
-  const HEADER_H = 94; // paddingTop:50 + paddingBottom:20 + row ~24
-  const headerAnim = useRef(new Animated.Value(0)).current;
-  const footerAnim = useRef(new Animated.Value(0)).current;
-  const lastScrollY = useRef(0);
-  const footerHeightRef = useRef(200);
+  const pendingPhotoDeletes = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 
-  const showBars = () => {
-    Animated.parallel([
-      Animated.timing(headerAnim, { toValue: 0, duration: 220, useNativeDriver: true }),
-      Animated.timing(footerAnim, { toValue: 0, duration: 220, useNativeDriver: true }),
-    ]).start();
-  };
-
-  const hideBars = () => {
-    Animated.parallel([
-      Animated.timing(headerAnim, { toValue: -HEADER_H, duration: 220, useNativeDriver: true }),
-      Animated.timing(footerAnim, { toValue: footerHeightRef.current, duration: 220, useNativeDriver: true }),
-    ]).start();
-  };
-
-  const handleScroll = (event: any) => {
-    const currentY = event.nativeEvent.contentOffset.y;
-    const diff = currentY - lastScrollY.current;
-    lastScrollY.current = currentY;
-    if (currentY < 10) { showBars(); return; }
-    if (diff > 5) hideBars();
-    else if (diff < -5) showBars();
-  };
-
-  // Funções auxiliares (devem estar antes dos hooks que as usam)
-  const loadCart = async (id: string) => {
+  const load = useCallback(async () => {
     try {
-      const cart = await CartsStorage.getCartById(id);
-      if (cart) {
-        setSupermarket(cart.supermarket);
-        setItems(cart.items);
-        setTotal(cart.total);
-        setDailyBudget(cart.dailyBudget);
-      }
+      setCart(await CartsStorage.getCartById(cartId));
     } catch (error) {
       console.error('Erro ao carregar carrinho:', error);
-      Alert.alert('Erro', 'Não foi possível carregar o carrinho.');
-    }
-  };
-
-  const calculateTotal = () => {
-    const newTotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-    setTotal(newTotal);
-  };
-
-  // Sincronizar cartId quando params.id mudar (ao vir da Home)
-  useEffect(() => {
-    if (params?.id && params?.id !== cartId) {
-      setCartId(params.id as string);
-    }
-  }, [params.id]);
-
-  useEffect(() => {
-    if (cartId) {
-      loadCart(cartId);
-      setShowSupermarketModal(false);
-    } else {
-      // Novo carrinho sem ID - mostrar modal para pedir nome
-      setShowSupermarketModal(true);
+      setCart(null);
     }
   }, [cartId]);
 
-  // Recarregar carrinho quando a tela recebe foco (voltando de AddProductScreen)
+  // Recarrega ao voltar do ecrã de adicionar produto
   useFocusEffect(
     useCallback(() => {
-      if (cartId) {
-        loadCart(cartId);
-      }
-    }, [cartId])
+      void load();
+    }, [load]),
   );
 
+  // Ao sair do ecrã, as fotos de produtos removidos (sem "Desfazer") são apagadas logo
   useEffect(() => {
-    calculateTotal();
-  }, [items]);
+    const pending = pendingPhotoDeletes.current;
+    return () => pending.forEach((timer) => clearTimeout(timer));
+  }, []);
 
-  // Voz no rascunho rápido: no campo "nome" aceita a frase toda ("arroz dois mil"), no "preço" só o valor
-  const draftVoice = useVoiceInput((text) => {
-    setNewItemDraft(prev => {
-      if (!prev) return prev;
-      if (draftFocusedField === 'price') return { ...prev, price: extractPrice(text) || prev.price };
-      const spoken = parseSpokenItem(text);
-      return { name: spoken.name || prev.name, price: spoken.price || prev.price };
-    });
-  });
-  // Voz no preço inline de um item existente
-  const inlinePriceVoice = useVoiceInput((text) => {
-    const price = extractPrice(text);
-    if (price) setInlinePrice(price);
-  });
+  const persist = async (nextItems: CartItem[]) => {
+    if (!cart) return;
+    const next: Cart = { ...cart, items: nextItems, total: totalOf(nextItems) };
+    setCart(next);
+    try {
+      await CartsStorage.updateCart(next);
+    } catch (error) {
+      console.error('Erro ao guardar carrinho:', error);
+      showToast('Não foi possível guardar a alteração.', { tone: 'danger' });
+    }
+  };
 
-  // Ver o carrinho é sempre livre; criar/editar exige Premium ou teste grátis ativo
-  const handleAddProduct = async () => {
-    if (!(await requireEditAccess())) return;
-    if (!cartId) {
-      Alert.alert('Atenção', 'Por favor, informe o nome do supermercado primeiro.');
-      setShowSupermarketModal(true);
+  // ── Voz ──────────────────────────────────────────────────────────────────
+  // No nome aceita a frase toda ("arroz dois mil"); no preço só o valor
+  const quickVoice = useVoiceInput((text) => {
+    if (quickField === 'price') {
+      const price = extractPrice(text);
+      if (price) setQuickPrice(price);
       return;
     }
+    const spoken = parseSpokenItem(text);
+    if (spoken.name) setQuickName(spoken.name);
+    if (spoken.price) setQuickPrice(spoken.price);
+    setQuickError(null);
+  });
+  const priceVoice = useVoiceInput((text) => {
+    const price = extractPrice(text);
+    if (price) {
+      setPriceInput(price);
+      setPriceError(null);
+    }
+  });
 
+  // ── Ações ────────────────────────────────────────────────────────────────
+  const quickAdd = async () => {
+    const name = quickName.trim();
+    if (!name) {
+      setQuickError('Escreve ou diz o nome do produto.');
+      return;
+    }
+    if (!(await requireEditAccess())) return;
+    const product: CartItem = { id: Date.now().toString(), name, price: parsePrice(quickPrice) || 0, quantity: 1 };
+    await persist([...items, product]);
+    setQuickName('');
+    setQuickPrice('');
+    setQuickField('name');
+    showToast(`${name} adicionado`, { tone: 'success' });
+  };
+
+  const changeQuantity = async (item: CartItem, delta: number) => {
+    const quantity = item.quantity + delta;
+    if (quantity < 1) return;
+    if (!(await requireEditAccess())) return;
+    await persist(items.map((it) => (it.id === item.id ? { ...it, quantity } : it)));
+  };
+
+  const openEdit = async (item: CartItem) => {
+    if (!(await requireEditAccess())) return;
+    setEditing({ item, name: item.name, price: priceToInput(item.price), quantity: item.quantity, nameError: null });
+  };
+
+  const saveEdit = async () => {
+    if (!editing) return;
+    const name = editing.name.trim();
+    if (!name) {
+      setEditing({ ...editing, nameError: 'O nome não pode ficar vazio.' });
+      return;
+    }
+    const updated: CartItem = {
+      ...editing.item,
+      name,
+      price: parsePrice(editing.price) || 0,
+      quantity: Math.max(1, editing.quantity),
+    };
+    await persist(items.map((it) => (it.id === updated.id ? updated : it)));
+    setEditing(null);
+    showToast('Produto atualizado', { tone: 'success' });
+  };
+
+  const removeItem = async (item: CartItem) => {
+    if (!(await requireEditAccess())) return;
+    setEditing(null);
+    const index = items.findIndex((it) => it.id === item.id);
+    const remaining = items.filter((it) => it.id !== item.id);
+    await persist(remaining);
+
+    // A foto só é apagada se a pessoa não desfizer
+    if (Platform.OS !== 'web' && item.imageUri) {
+      const uri = item.imageUri;
+      pendingPhotoDeletes.current.set(
+        item.id,
+        setTimeout(() => {
+          pendingPhotoDeletes.current.delete(item.id);
+          try {
+            const photo = new File(uri);
+            if (photo.exists) photo.delete();
+          } catch (error) {
+            console.warn('Erro ao apagar foto:', error);
+          }
+        }, UNDO_MS),
+      );
+    }
+
+    showToast(`${item.name} removido`, {
+      duration: UNDO_MS - 500,
+      action: {
+        label: 'Desfazer',
+        onPress: async () => {
+          const timer = pendingPhotoDeletes.current.get(item.id);
+          if (timer) clearTimeout(timer);
+          pendingPhotoDeletes.current.delete(item.id);
+          const current = (await CartsStorage.getCartById(cartId))?.items ?? remaining;
+          const restored = [...current];
+          restored.splice(Math.min(index, restored.length), 0, item);
+          await persist(restored);
+        },
+      },
+    });
+  };
+
+  const openPricing = async (item: CartItem) => {
+    if (!(await requireEditAccess())) return;
+    setPricing(item);
+    setPriceInput('');
+    setPriceError(null);
+  };
+
+  const savePrice = async () => {
+    if (!pricing) return;
+    const value = parsePrice(priceInput);
+    if (!(value > 0)) {
+      setPriceError('Escreve um preço maior que zero.');
+      return;
+    }
+    await persist(items.map((it) => (it.id === pricing.id ? { ...it, price: value } : it)));
+    setPricing(null);
+  };
+
+  const addWithDetails = async () => {
+    if (!(await requireEditAccess())) return;
     router.push(addProductRoute(cartId));
   };
 
-  const handleEditItem = async (item: CartItem) => {
-    if (!(await requireEditAccess())) return;
-    setEditingItem({ ...item });
-    setEditModalVisible(true);
-  };
-
-  const handleSaveEditedItem = async () => {
-    if (!editingItem) return;
-
-    if (!editingItem.name.trim()) {
-      Alert.alert('Atenção', 'O nome do produto não pode estar vazio.');
-      return;
-    }
-
-    if (editingItem.price <= 0) {
-      Alert.alert('Atenção', 'O preço deve ser maior que zero.');
-      return;
-    }
-
-    if (editingItem.quantity <= 0) {
-      Alert.alert('Atenção', 'A quantidade deve ser maior que zero.');
-      return;
-    }
-
-    const updatedItems = items.map(item => (item.id === editingItem.id ? editingItem : item));
-    setItems(updatedItems);
-
-    // Salvar no AsyncStorage
-    if (cartId) {
-      const updatedCart: Cart = {
-        id: cartId,
-        supermarket,
-        date: new Date().toISOString(),
-        items: updatedItems,
-        total: updatedItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-        dailyBudget,
-      };
-
-      try {
-        await CartsStorage.updateCart(updatedCart);
-      } catch (error) {
-        console.error('Erro ao atualizar carrinho:', error);
-        Alert.alert('Erro', 'Não foi possível salvar as alterações.');
-      }
-    }
-
-    setEditModalVisible(false);
-    setEditingItem(null);
-  };
-
-  const handleRemoveItem = async (itemId: string) => {
-    if (!(await requireEditAccess())) return;
-    Alert.alert('Remover produto', 'Tens certeza que desejas remover este produto?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Remover',
-        style: 'destructive',
-        onPress: async () => {
-          const itemToRemove = items.find(item => item.id === itemId);
-          const updatedItems = items.filter(item => item.id !== itemId);
-          setItems(updatedItems);
-
-          // Deletar foto física se existir
-          if (Platform.OS !== 'web' && itemToRemove?.imageUri) {
-            try {
-              const photo = new File(itemToRemove.imageUri);
-              if (photo.exists) {
-                photo.delete();
-              }
-            } catch (error) {
-              console.warn('Erro ao deletar foto:', error);
-            }
-          }
-
-          // Salvar no AsyncStorage
-          if (cartId) {
-            const updatedCart: Cart = {
-              id: cartId,
-              supermarket,
-              date: new Date().toISOString(),
-              items: updatedItems,
-              total: updatedItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-              dailyBudget,
-            };
-
-            try {
-              await CartsStorage.updateCart(updatedCart);
-            } catch (error) {
-              console.error('Erro ao atualizar carrinho:', error);
-              Alert.alert('Erro', 'Não foi possível salvar as alterações.');
-            }
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleViewImage = (imageUri: string) => {
-    setSelectedImage(imageUri);
-    setImageModalVisible(true);
-  };
-
-  // Confirma o preço definido inline directamente no card do produto
-  const handleConfirmInlinePrice = async () => {
-    if (!pricingItemId) return;
-    const val = parsePrice(inlinePrice);
-    if (isNaN(val) || val <= 0) {
-      Alert.alert('Preço inválido', 'Insere um preço maior que zero.');
-      return;
-    }
-    const updatedItems = items.map(item =>
-      item.id === pricingItemId ? { ...item, price: val } : item
-    );
-    setItems(updatedItems);
-    setPricingItemId(null);
-    setInlinePrice('');
-    if (cartId) {
-      const updatedCart: Cart = {
-        id: cartId,
-        supermarket,
-        date: new Date().toISOString(),
-        items: updatedItems,
-        total: updatedItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-        dailyBudget,
-      };
-      await CartsStorage.updateCart(updatedCart);
-    }
-  };
-
-  const handleQuickAdd = async () => {
-    if (!(await requireEditAccess())) return;
-    if (!cartId) {
-      Alert.alert('Atenção', 'Por favor, informe o nome do supermercado primeiro.');
-      setShowSupermarketModal(true);
-      return;
-    }
-    setPricingItemId(null);
-    setNewItemDraft({ name: '', price: '' });
-    setDraftFocusedField('name');
-  };
-
-  const handleConfirmNewItem = async () => {
-    if (!newItemDraft?.name.trim()) {
-      Alert.alert('Atenção', 'O nome do produto não pode estar vazio.');
-      return;
-    }
-    const parsed = parsePrice(newItemDraft.price);
-    const newProduct: CartItem = {
-      id: Date.now().toString(),
-      name: newItemDraft.name.trim(),
-      price: parsed,
-      quantity: 1,
-    };
-    const updatedItems = [...items, newProduct];
-    setItems(updatedItems);
-    setNewItemDraft(null);
-    if (cartId) {
-      const updatedCart: Cart = {
-        id: cartId,
-        supermarket,
-        date: new Date().toISOString(),
-        items: updatedItems,
-        total: updatedItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
-        dailyBudget,
-      };
-      await CartsStorage.updateCart(updatedCart);
-    }
-  };
-
-  const renderDraftCard = () => (
-    <View style={styles.draftCard}>
-      <View style={styles.draftCardHeader}>
-        <Text style={styles.draftCardTitle}>⚡ Produto Rápido</Text>
-        <Pressable onPress={() => setNewItemDraft(null)} style={styles.draftCancelX}>
-          <Ionicons name="close" size={20} color="#888" />
-        </Pressable>
-      </View>
-      <TextInput
-        style={[styles.draftInput, draftFocusedField === 'name' && styles.draftInputFocused]}
-        placeholder="Nome do produto..."
-        value={newItemDraft?.name ?? ''}
-        onChangeText={text => setNewItemDraft(prev => prev ? { ...prev, name: text } : prev)}
-        onFocus={() => setDraftFocusedField('name')}
-        autoFocus
-        autoCapitalize="words"
-      />
-      <TextInput
-        style={[styles.draftInput, draftFocusedField === 'price' && styles.draftInputFocused]}
-        placeholder="Preço (Kz) — opcional..."
-        value={newItemDraft?.price ?? ''}
-        onChangeText={text => setNewItemDraft(prev => prev ? { ...prev, price: text } : prev)}
-        onFocus={() => setDraftFocusedField('price')}
-        keyboardType="decimal-pad"
-        returnKeyType="done"
-        onSubmitEditing={handleConfirmNewItem}
-      />
-      <VoiceStatus voice={draftVoice} />
-      <View style={styles.draftActions}>
-        {draftVoice.available && (
-          <>
-            <VoiceButton voice={draftVoice} label={draftFocusedField === 'name' ? 'nome e preço' : 'preço'} size={44} />
-            <Text style={styles.draftMicHint}>
-              {draftFocusedField === 'name' ? 'Diz o nome e o preço' : 'Diz o preço'}
-            </Text>
-          </>
-        )}
-        <Pressable style={styles.draftConfirmBtn} onPress={handleConfirmNewItem}>
-          <Ionicons name="checkmark" size={18} color="#fff" />
-          <Text style={styles.draftConfirmText}>Adicionar</Text>
-        </Pressable>
-      </View>
-    </View>
-  );
-
-  const formatCurrency = (amount: number) => {
-    return `${amount.toLocaleString('pt-AO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Kz`;
-  };
-
-  const renderItem = ({ item }: { item: CartItem }) => {
-    const isPricing  = pricingItemId === item.id;
-    const hasNoPrice = item.price === 0;
-
+  // ── Estados especiais ────────────────────────────────────────────────────
+  if (cart === undefined) {
     return (
-      <View style={[styles.productItem, hasNoPrice && styles.productItemNoPriceCard]}>
-
-        {/* ── Linha principal do card ── */}
-        <View style={styles.productItemRow}>
-          {item.imageUri && (
-            <Pressable onPress={() => handleViewImage(item.imageUri!)}>
-              <Image source={{ uri: item.imageUri }} style={styles.productImage} />
-            </Pressable>
-          )}
-          <View style={styles.productInfo}>
-            <Text style={styles.productName}>{item.name}</Text>
-            {hasNoPrice ? (
-              <Pressable
-                onPress={async () => {
-                  if (!(await requireEditAccess())) return;
-                  setPricingItemId(item.id);
-                  setInlinePrice('');
-                }}
-                hitSlop={8}
-              >
-                <View style={styles.noPriceBadge}>
-                  <Ionicons name="pricetag-outline" size={13} color="#E65100" />
-                  <Text style={styles.noPriceBadgeText}>Sem preço · Toca para definir</Text>
-                </View>
-              </Pressable>
-            ) : (
-              <Text style={styles.productDetails}>
-                {formatCurrency(item.price)} × {item.quantity}
-              </Text>
-            )}
-          </View>
-          <View style={styles.productActions}>
-            {!hasNoPrice && (
-              <Text style={styles.productTotal}>{formatCurrency(item.price * item.quantity)}</Text>
-            )}
-            <View style={styles.actionButtons}>
-              <Pressable style={styles.editButton} onPress={() => handleEditItem(item)}>
-                <Text style={styles.editButtonText}>✎</Text>
-              </Pressable>
-              <Pressable style={styles.deleteButton} onPress={() => handleRemoveItem(item.id)}>
-                <Text style={styles.deleteButtonText}>×</Text>
-              </Pressable>
-            </View>
-          </View>
-        </View>
-
-        {/* ── Painel inline de definição de preço ── */}
-        {isPricing && (
-            <View style={styles.inlinePricePanel}>
-            {/* Input + botões */}
-            <View style={styles.inlinePriceInputRow}>
-              <TextInput
-                style={styles.inlinePriceInput}
-                value={inlinePrice}
-                onChangeText={setInlinePrice}
-                placeholder="Inserir preço (Kz)..."
-                placeholderTextColor="#BDBDBD"
-                keyboardType="decimal-pad"
-                returnKeyType="done"
-                autoFocus
-                onSubmitEditing={handleConfirmInlinePrice}
-              />
-              <VoiceButton voice={inlinePriceVoice} label="preço" size={44} />
-              <Pressable style={styles.inlineConfirmBtn} onPress={handleConfirmInlinePrice}>
-                <Ionicons name="checkmark" size={22} color="#FFFFFF" />
-              </Pressable>
-              <Pressable
-                style={styles.inlineCancelBtn}
-                onPress={() => { setPricingItemId(null); setInlinePrice(''); }}
-              >
-                <Ionicons name="close" size={20} color="#888" />
-              </Pressable>
-            </View>
-            <VoiceStatus voice={inlinePriceVoice} />
-
-            {/* Chips de preços rápidos */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.quickPricesRow}
-              keyboardShouldPersistTaps="always"
-            >
-              {QUICK_PRICES.map(p => (
-                <Pressable
-                  key={p}
-                  style={styles.quickPriceChip}
-                  onPress={() => setInlinePrice(String(p))}
-                >
-                  <Text style={styles.quickPriceText}>{p.toLocaleString('pt-AO')} Kz</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          </View>
-        )}
-      </View>
+      <Screen header={<AppHeader title="Carrinho" back backFallback={ROUTES.home} />}>
+        <SkeletonList rows={4} />
+      </Screen>
     );
-  };
+  }
+  if (cart === null) {
+    return (
+      <Screen header={<AppHeader title="Carrinho" back backFallback={ROUTES.home} />}>
+        <EmptyState
+          icon="cart-outline"
+          title="Carrinho não encontrado"
+          message="Pode ter sido apagado. Os teus carrinhos estão no Início."
+          action={{ label: 'Ir para o Início', icon: 'home-outline', onPress: () => router.replace(ROUTES.home) }}
+        />
+      </Screen>
+    );
+  }
 
-  const renderEmptyState = () => (
-    <View style={styles.emptyState}>
-      <Text style={styles.emptyIcon}>🛒</Text>
-      <Text style={styles.emptyText}>Nenhum produto adicionado</Text>
-      <Text style={styles.emptySubtext}>Toca em “Adicionar Produto” para começar</Text>
+  const total = totalOf(items);
+  const withoutPrice = items.filter((item) => item.price === 0).length;
+  const visibleItems = [...items].reverse(); // o último adicionado aparece primeiro
+
+  const listHeader = (
+    <View style={styles.headerContent}>
+      {/* Adição rápida: o mais usado no supermercado, sempre à mão */}
+      <Card>
+        <TextField
+          placeholder="Produto (ex.: Arroz)"
+          accessibilityLabel="Nome do produto"
+          value={quickName}
+          onChangeText={(text) => {
+            setQuickName(text);
+            setQuickError(null);
+          }}
+          onFocus={() => setQuickField('name')}
+          error={quickError}
+          autoCapitalize="sentences"
+          returnKeyType="next"
+          accessory={
+            <VoiceButton voice={quickVoice} label={quickField === 'price' ? 'preço' : 'nome e preço'} size={44} />
+          }
+        />
+        <View style={styles.quickRow}>
+          <TextField
+            placeholder="Preço (opcional)"
+            accessibilityLabel="Preço"
+            variant="money"
+            value={quickPrice}
+            onChangeText={setQuickPrice}
+            onFocus={() => setQuickField('price')}
+            returnKeyType="done"
+            onSubmitEditing={quickAdd}
+            containerStyle={styles.flex}
+          />
+          <Button title="Adicionar" icon="add" block={false} onPress={quickAdd} style={styles.quickButton} />
+        </View>
+        <VoiceStatus voice={quickVoice} />
+        <Button
+          title="Adicionar com foto ou quantidade"
+          icon="camera-outline"
+          variant="ghost"
+          size="small"
+          onPress={addWithDetails}
+        />
+      </Card>
+
+      {cart.dailyBudget ? <DailyBudget total={total} budget={cart.dailyBudget} /> : null}
+
+      {withoutPrice > 0 ? (
+        <View style={styles.notice} accessibilityLiveRegion="polite">
+          <Ionicons name="pricetag-outline" size={20} color={theme.colors.warning} />
+          <Text style={styles.noticeText}>
+            {plural(withoutPrice, 'produto está', 'produtos estão')} sem preço. Toca em «Definir preço» quando o
+            souberes.
+          </Text>
+        </View>
+      ) : null}
+
+      {items.length ? <SectionHeader title={`Produtos (${items.length})`} /> : null}
     </View>
   );
 
   return (
-    <View style={styles.container}>
-      {/* Floating Header */}
-      <Animated.View style={[styles.header, { transform: [{ translateY: headerAnim }] }]}>
-        <Pressable onPress={() => goBackOr(ROUTES.home)} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-        </Pressable>
-        <Text style={styles.headerTitle}>{supermarket || 'Novo Carrinho'}</Text>
-        <Pressable onPress={handleQuickAdd} style={styles.quickAddBtn}>
-          <Ionicons name="add" size={28} color="#FFFFFF" />
-        </Pressable>
-      </Animated.View>
-
-      {/* Products List */}
-      <FlatList
-        data={[...items].reverse()}
-        renderItem={renderItem}
-        keyExtractor={item => item.id}
-        contentContainerStyle={[
-          styles.listContent,
-          items.length === 0 && styles.listContentEmpty,
-        ]}
-        ListEmptyComponent={renderEmptyState}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        onScroll={handleScroll}
-        scrollEventThrottle={16}
-        ListHeaderComponent={
-          <View>
-            {supermarket ? (
-              <View style={styles.supermarketBanner}>
-                <Image source={getSupermarketLogo(supermarket)} style={styles.bannerLogo} contentFit="contain" />
-              </View>
-            ) : null}
-            {newItemDraft ? renderDraftCard() : null}
+    <Screen
+      scroll={false}
+      padded={false}
+      header={
+        <AppHeader
+          title={cart.supermarket}
+          subtitle={`${formatShortDate(cart.date)} · ${plural(items.length, 'produto', 'produtos')}`}
+          back
+          backFallback={ROUTES.home}
+          actions={
+            <View style={styles.headerLogo}>
+              <Image source={getSupermarketLogo(cart.supermarket)} style={styles.logo} contentFit="contain" />
+            </View>
+          }
+        />
+      }
+      footer={
+        <View style={styles.footerRow}>
+          <View style={styles.flex}>
+            <Text style={styles.totalLabel}>Total</Text>
+            <Money value={total} size="title" />
           </View>
+          <Button
+            title="Terminar e conferir"
+            icon="checkmark-done"
+            block={false}
+            disabled={!items.length}
+            onPress={() => router.push(checkCartRoute(cartId))}
+          />
+        </View>
+      }
+    >
+      <FlatList
+        data={visibleItems}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        ListHeaderComponent={listHeader}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        showsVerticalScrollIndicator={false}
+        renderItem={({ item }) => (
+          <ProductRow
+            item={item}
+            onEdit={() => openEdit(item)}
+            onSetPrice={() => openPricing(item)}
+            onQuantity={(delta) => changeQuantity(item, delta)}
+            onViewImage={() => item.imageUri && setViewImage(item.imageUri)}
+          />
+        )}
+        ListEmptyComponent={
+          <EmptyState
+            icon="basket-outline"
+            title="O carrinho está vazio"
+            message="Escreve o nome do produto em cima, ou toca no microfone e diz, por exemplo, «arroz dois mil»."
+          />
         }
       />
 
-      {/* Floating Footer */}
-      <Animated.View
-        style={[styles.footer, { transform: [{ translateY: footerAnim }] }]}
-        onLayout={e => { footerHeightRef.current = e.nativeEvent.layout.height; }}
+      {/* Editar produto */}
+      <Sheet
+        visible={!!editing}
+        onClose={() => setEditing(null)}
+        title="Editar produto"
+        footer={
+          <>
+            <Button title="Guardar" icon="checkmark" onPress={saveEdit} />
+            <Button
+              title="Remover do carrinho"
+              icon="trash-outline"
+              variant="dangerGhost"
+              onPress={() => editing && removeItem(editing.item)}
+            />
+          </>
+        }
       >
-        {/* Aviso de produtos sem preço */}
-        {items.filter(i => i.price === 0).length > 0 && (
-          <View style={styles.pendingPriceBanner}>
-            <Ionicons name="pricetag-outline" size={14} color="#E65100" />
-            <Text style={styles.pendingPriceText}>
-              {items.filter(i => i.price === 0).length}{' '}
-              {items.filter(i => i.price === 0).length === 1
-                ? 'produto sem preço'
-                : 'produtos sem preço'}{' '}
-              · Toca nos produtos para definir
-            </Text>
-          </View>
-        )}
-        {/* Daily Budget Progress */}
-        {dailyBudget && dailyBudget > 0 && (
-          <View style={styles.budgetProgressContainer}>
-            <View style={styles.budgetProgressHeader}>
-              <Text style={styles.budgetProgressLabel}>
-                💰 Orçamento de Hoje
-              </Text>
-              <Text style={styles.budgetProgressText}>
-                {formatCurrency(total)} de {formatCurrency(dailyBudget)}
-              </Text>
+        {editing ? (
+          <View style={styles.sheetBody}>
+            <TextField
+              label="Nome"
+              value={editing.name}
+              onChangeText={(name) => setEditing({ ...editing, name, nameError: null })}
+              error={editing.nameError}
+              autoCapitalize="sentences"
+            />
+            <TextField
+              label="Preço por unidade"
+              placeholder="Opcional"
+              variant="money"
+              value={editing.price}
+              onChangeText={(price) => setEditing({ ...editing, price })}
+            />
+            <View style={styles.quantityField}>
+              <Text style={styles.fieldLabel}>Quantidade</Text>
+              <Stepper value={editing.quantity} onChange={(quantity) => setEditing({ ...editing, quantity })} large />
             </View>
-            <View style={styles.budgetProgressBarBg}>
-              <View
-                style={[
-                  styles.budgetProgressBarFill,
-                  {
-                    width: `${Math.min((total / dailyBudget) * 100, 100)}%`,
-                    backgroundColor:
-                      total > dailyBudget
-                        ? '#f44336'
-                        : total >= dailyBudget * 0.8
-                          ? '#FF9800'
-                          : '#4CAF50',
-                  },
-                ]}
-              />
-            </View>
-            {total >= dailyBudget * 0.8 && (
-              <Text style={[
-                styles.budgetWarningText,
-                { color: total > dailyBudget ? '#f44336' : '#FF9800' }
-              ]}>
-                {total > dailyBudget
-                  ? `⚠️ Você ultrapassou ${formatCurrency(total - dailyBudget)}`
-                  : `💡 Restam ${formatCurrency(dailyBudget - total)}`}
-              </Text>
-            )}
           </View>
-        )}
+        ) : null}
+      </Sheet>
 
-        <View style={styles.totalContainer}>
-          <Text style={styles.totalLabel}>Total</Text>
-          <Text style={styles.totalValue}>{formatCurrency(total)}</Text>
+      {/* Definir preço de um produto sem preço */}
+      <Sheet
+        visible={!!pricing}
+        onClose={() => setPricing(null)}
+        title="Definir preço"
+        subtitle={pricing?.name}
+        footer={<Button title="Guardar preço" icon="checkmark" onPress={savePrice} />}
+      >
+        <View style={styles.sheetBody}>
+          <TextField
+            label="Preço por unidade"
+            placeholder="Ex.: 1 500"
+            variant="money"
+            value={priceInput}
+            onChangeText={(text) => {
+              setPriceInput(text);
+              setPriceError(null);
+            }}
+            error={priceError}
+            autoFocus
+            returnKeyType="done"
+            onSubmitEditing={savePrice}
+            accessory={<VoiceButton voice={priceVoice} label="preço" size={44} />}
+          />
+          <VoiceStatus voice={priceVoice} />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            contentContainerStyle={styles.chips}
+          >
+            {QUICK_PRICES.map((value) => (
+              <Chip
+                key={value}
+                label={formatKz(value)}
+                selected={parsePrice(priceInput) === value}
+                onPress={() => {
+                  setPriceInput(String(value));
+                  setPriceError(null);
+                }}
+              />
+            ))}
+          </ScrollView>
         </View>
-        <View style={styles.buttonRow}>
-          <Pressable style={styles.addButton} onPress={handleAddProduct}>
-            <Text style={styles.addButtonText}>+ Adicionar Produto</Text>
+      </Sheet>
+
+      <ImageViewer uri={viewImage} onClose={() => setViewImage(null)} />
+    </Screen>
+  );
+}
+
+function ProductRow({
+  item,
+  onEdit,
+  onSetPrice,
+  onQuantity,
+  onViewImage,
+}: {
+  item: CartItem;
+  onEdit: () => void;
+  onSetPrice: () => void;
+  onQuantity: (delta: number) => void;
+  onViewImage: () => void;
+}) {
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const noPrice = item.price === 0;
+
+  return (
+    <View style={styles.row}>
+      <Pressable
+        onPress={onEdit}
+        accessibilityRole="button"
+        accessibilityLabel={`${item.name}, ${noPrice ? 'sem preço' : `${item.quantity} × ${formatKz(item.price)}`}. Editar`}
+        style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
+      >
+        {item.imageUri ? (
+          <Pressable
+            onPress={onViewImage}
+            accessibilityRole="imagebutton"
+            accessibilityLabel={`Ver foto de ${item.name}`}
+          >
+            <Image source={{ uri: item.imageUri }} style={styles.thumb} contentFit="cover" />
           </Pressable>
-          {items.length > 0 && cartId && (
+        ) : null}
+        <View style={styles.rowTexts}>
+          <Text style={styles.rowName} numberOfLines={2}>
+            {item.name}
+          </Text>
+          {noPrice ? (
             <Pressable
-              style={styles.compareButton}
-              onPress={() => router.push(checkCartRoute(cartId))}>
-              <Text style={styles.compareButtonText}>✓ Conferir</Text>
+              onPress={onSetPrice}
+              accessibilityRole="button"
+              accessibilityLabel={`Definir preço de ${item.name}`}
+              style={({ pressed }) => [styles.setPrice, pressed && styles.pressed]}
+            >
+              <Ionicons name="pricetag-outline" size={16} color={theme.colors.warning} />
+              <Text style={styles.setPriceText}>Definir preço</Text>
             </Pressable>
+          ) : (
+            <Text style={styles.rowMeta}>
+              {item.quantity} × {formatKz(item.price)}
+            </Text>
           )}
         </View>
-      </Animated.View>
-
-      {/* Supermarket Name Modal */}
-      <Modal
-        visible={showSupermarketModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => {
-          if (supermarket.trim()) {
-            setShowSupermarketModal(false);
-          }
-        }}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}>
-          <Pressable
-            style={styles.modalOverlay}
-            onPress={() => {
-              if (supermarket.trim()) {
-                setShowSupermarketModal(false);
-              }
-            }}>
-            <Pressable
-              style={styles.modalContent}
-              onPress={(e) => e.stopPropagation()}>
-              <Text style={styles.modalTitle}>Novo Carrinho</Text>
-
-              <Text style={styles.inputLabel}>Escolha Rápida (opcional)</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                style={styles.supermarketsScrollView}
-                contentContainerStyle={styles.supermarketsScrollContent}>
-                {supermarkets.map((market) => (
-                  <Pressable
-                    key={market.id}
-                    style={[
-                      styles.supermarketChip,
-                      supermarket === market.name && styles.supermarketChipSelected
-                    ]}
-                    onPress={() => setSupermarket(market.name)}>
-                    <Image source={market.logo} style={styles.supermarketChipLogo} />
-                    {/* <Text style={[
-                      styles.supermarketChipText,
-                      supermarket === market.name && styles.supermarketChipTextSelected
-                    ]}>
-                      {market.name}
-                    </Text> */}
-                  </Pressable>
-                ))}
-              </ScrollView>
-
-              <Text style={styles.inputLabel}>Nome do Supermercado *</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="Ex: Shoprite, Kero, Candando..."
-                value={supermarket}
-                onChangeText={setSupermarket}
-              />
-
-              <Text style={styles.inputLabel}>Orçamento para hoje (opcional)</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="Ex: 10000 Kz"
-                value={dailyBudget?.toString() || ''}
-                onChangeText={(text) => {
-                  const value = parseFloat(text);
-                  setDailyBudget(isNaN(value) ? undefined : value);
-                }}
-                keyboardType="decimal-pad"
-              />
-              <Text style={styles.inputHelper}>
-                💡 Defina quanto quer gastar hoje. Vamos alertar se ultrapassar!
-              </Text>
-
-              <View style={styles.modalActions}>
-                <Pressable
-                  style={[styles.modalButton, styles.modalCancelButton]}
-                  onPress={() => {
-                    setShowSupermarketModal(false);
-                    goBackOr(ROUTES.home);
-                  }}>
-                  <Text style={styles.modalCancelButtonText}>Cancelar</Text>
-                </Pressable>
-                <Pressable
-                  style={styles.modalButton}
-                  onPress={async () => {
-                    if (!supermarket.trim()) {
-                      Alert.alert('Atenção', 'Escreve ou escolhe o nome do supermercado.');
-                      return;
-                    }
-                    if (!(await requireEditAccess())) return;
-
-                    // Criar e salvar o carrinho pela ÚNICA vez aqui
-                    const newCartId = Date.now().toString();
-                    const newCart: Cart = {
-                      id: newCartId,
-                      supermarket,
-                      date: new Date().toISOString(),
-                      items: [],
-                      total: 0,
-                      dailyBudget,
-                    };
-
-                    try {
-                      await CartsStorage.saveCart(newCart);
-                      setShowSupermarketModal(false);
-                      // /carrinho/novo → /carrinho/<id>: recarregar a página (PWA) volta a este carrinho,
-                      // e o "voltar" vai para o Início em vez de voltar ao formulário de novo carrinho
-                      router.replace(cartRoute(newCartId));
-                    } catch (error) {
-                      console.error('Erro ao criar carrinho:', error);
-                      Alert.alert('Erro', 'Não foi possível criar o carrinho.');
-                    }
-                  }}>
-                  <Text style={styles.modalButtonText}>Continuar</Text>
-                </Pressable>
-              </View>
-            </Pressable>
-          </Pressable>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Edit Item Modal */}
-      <Modal
-        visible={editModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setEditModalVisible(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Editar Produto</Text>
-
-            <Text style={styles.inputLabel}>Nome</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="Nome do produto"
-              value={editingItem?.name || ''}
-              onChangeText={text =>
-                setEditingItem(prev => (prev ? { ...prev, name: text } : null))
-              }
-            />
-
-            <Text style={styles.inputLabel}>Preço (Kz)</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="0.00"
-              keyboardType="numeric"
-              value={editingItem?.price.toString() || ''}
-              onChangeText={text =>
-                setEditingItem(prev =>
-                  prev ? { ...prev, price: parseFloat(text) || 0 } : null
-                )
-              }
-            />
-
-            <Text style={styles.inputLabel}>Quantidade</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="1"
-              keyboardType="numeric"
-              value={editingItem?.quantity.toString() || ''}
-              onChangeText={text =>
-                setEditingItem(prev =>
-                  prev ? { ...prev, quantity: parseInt(text) || 1 } : null
-                )
-              }
-            />
-
-            <View style={styles.modalActions}>
-              <Pressable
-                style={[styles.modalButton, styles.modalCancelButton]}
-                onPress={() => {
-                  setEditModalVisible(false);
-                  setEditingItem(null);
-                }}>
-                <Text style={styles.modalCancelButtonText}>Cancelar</Text>
-              </Pressable>
-              <Pressable style={styles.modalButton} onPress={handleSaveEditedItem}>
-                <Text style={styles.modalButtonText}>Salvar</Text>
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Image Viewer Modal */}
-      <Modal
-        visible={imageModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setImageModalVisible(false)}>
-        <Pressable
-          style={styles.imageModalOverlay}
-          onPress={() => setImageModalVisible(false)}>
-          <View style={styles.imageModalContent}>
-            {selectedImage && (
-              <Image
-                source={{ uri: selectedImage }}
-                style={styles.fullImage}
-                contentFit="contain"
-              />
-            )}
-            <Pressable
-              style={styles.closeImageButton}
-              onPress={() => setImageModalVisible(false)}>
-              <Text style={styles.closeImageButtonText}>×</Text>
-            </Pressable>
-          </View>
-        </Pressable>
-      </Modal>
+        {!noPrice ? <Money value={item.price * item.quantity} size="bodyStrong" /> : null}
+      </Pressable>
+      <Stepper value={item.quantity} onChange={(next) => onQuantity(next - item.quantity)} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F5F5F5',
-    overflow: 'hidden',
-  },
-  header: {
-    backgroundColor: '#2196F3',
-    paddingTop: 50,
-    paddingBottom: 20,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-  },
-  backButton: {
-    marginBottom: 10,
-  },
-  backButtonText: {
-    fontSize: 28,
-    color: '#FFFFFF',
-  },
-  headerTitle: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
-  supermarketBanner: {
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    marginHorizontal: -16,
-    marginBottom: 16,
-  },
-  bannerLogo: {
-    width: 120,
-    height: 80,
-  },
-  listContent: {
-    padding: 16,
-    paddingTop: 110, // header height (94) + 16 gap
-    paddingBottom: 220, // footer height estimate + gap
-  },
-  listContentEmpty: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  productItem: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
+/** − quantidade + (botões de 44 px). */
+function Stepper({
+  value,
+  onChange,
+  large = false,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+  large?: boolean;
+}) {
+  const styles = useThemedStyles(makeStyles);
+  return (
+    <View style={[styles.stepper, large && styles.stepperLarge]}>
+      <IconButton
+        icon="remove"
+        label="Menos um"
+        variant="tinted"
+        size={20}
+        disabled={value <= 1}
+        onPress={() => onChange(value - 1)}
+      />
+      <Text style={[styles.stepperValue, large && styles.stepperValueLarge]} accessibilityLabel={`Quantidade ${value}`}>
+        {value}
+      </Text>
+      <IconButton icon="add" label="Mais um" variant="tinted" size={20} onPress={() => onChange(value + 1)} />
+    </View>
+  );
+}
+
+/** Orçamento de hoje (definido ao criar o carrinho). */
+function DailyBudget({ total, budget }: { total: number; budget: number }) {
+  const theme = useTheme();
+  const styles = useThemedStyles(makeStyles);
+  const ratio = total / budget;
+  const color = ratio > 1 ? theme.colors.danger : ratio >= 0.8 ? theme.colors.warning : theme.colors.success;
+  const message =
+    total > budget
+      ? `Passaste o orçamento em ${formatKz(total - budget)}`
+      : `Ainda podes gastar ${formatKz(budget - total)}`;
+
+  return (
+    <Card accessibilityLabel={`Orçamento de hoje: ${formatKz(total)} de ${formatKz(budget)}. ${message}`}>
+      <View style={styles.budgetTop}>
+        <Text style={styles.fieldLabel}>Orçamento de hoje</Text>
+        <Text style={styles.budgetOf}>
+          {formatKz(total)} de {formatKz(budget)}
+        </Text>
+      </View>
+      <View style={styles.track}>
+        <View style={[styles.fill, { width: `${Math.min(100, ratio * 100)}%`, backgroundColor: color }]} />
+      </View>
+      <Text style={[styles.budgetMessage, ratio >= 0.8 && { color }]}>{message}</Text>
+    </Card>
+  );
+}
+
+const makeStyles = (t: Theme) =>
+  StyleSheet.create({
+    flex: { flex: 1 },
+    list: { padding: t.space.md, paddingBottom: t.space.xl, flexGrow: 1 },
+    headerContent: { gap: t.space.md, marginBottom: t.space.xs },
+    separator: { height: t.space.xs },
+    quickRow: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
+    quickButton: { minHeight: t.size.input },
+    headerLogo: {
+      width: 44,
+      height: 44,
+      borderRadius: t.radius.sm,
+      backgroundColor: '#FFFFFF',
+      padding: 4,
+      marginRight: t.space.xs,
     },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  productImage: {
-    width: 60,
-    height: 60,
-    borderRadius: 8,
-    marginRight: 12,
-    backgroundColor: '#F5F5F5',
-  },
-  productInfo: {
-    flex: 1,
-  },
-  productName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333333',
-    marginBottom: 4,
-  },
-  productDetails: {
-    fontSize: 14,
-    color: '#666666',
-  },
-  productActions: {
-    alignItems: 'flex-end',
-  },
-  productTotal: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#2196F3',
-    marginBottom: 8,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  editButton: {
-    backgroundColor: '#4CAF50',
-    borderRadius: 6,
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  editButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  deleteButton: {
-    backgroundColor: '#F44336',
-    borderRadius: 6,
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  deleteButtonText: {
-    color: '#FFFFFF',
-    fontSize: 24,
-    fontWeight: '300',
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingHorizontal: 40,
-  },
-  emptyIcon: {
-    fontSize: 80,
-    marginBottom: 20,
-  },
-  emptyText: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginBottom: 8,
-  },
-  emptySubtext: {
-    fontSize: 14,
-    color: '#666666',
-    textAlign: 'center',
-  },
-  footer: {
-    backgroundColor: '#FFFFFF',
-    padding: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    zIndex: 10,
-  },
-  budgetProgressContainer: {
-    backgroundColor: '#F5F5F5',
-    borderRadius: 12,
-    padding: 12,
-    marginBottom: 16,
-  },
-  budgetProgressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  budgetProgressLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#666666',
-  },
-  budgetProgressText: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#333333',
-  },
-  budgetProgressBarBg: {
-    height: 8,
-    backgroundColor: '#E0E0E0',
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  budgetProgressBarFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  budgetWarningText: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 6,
-    textAlign: 'center',
-  },
-  totalContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  totalLabel: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#333333',
-  },
-  totalValue: {
-    fontSize: 28,
-    fontWeight: 'bold',
-    color: '#2196F3',
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  addButton: {
-    flex: 1,
-    backgroundColor: '#2196F3',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  compareButton: {
-    flex: 1,
-    backgroundColor: '#4CAF50',
-    borderRadius: 12,
-    paddingVertical: 16,
-    alignItems: 'center',
-  },
-  compareButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 24,
-    width: '85%',
-    maxWidth: 400,
-  },
-  modalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#333333',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  inputLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#666666',
-    marginBottom: 8,
-    marginTop: 12,
-  },
-  modalInput: {
-    backgroundColor: '#F5F5F5',
-    borderRadius: 8,
-    padding: 12,
-    fontSize: 16,
-    marginBottom: 8,
-  },
-  inputHelper: {
-    fontSize: 12,
-    color: '#999999',
-    marginBottom: 8,
-    fontStyle: 'italic',
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
-  },
-  modalButton: {
-    flex: 1,
-    backgroundColor: '#2196F3',
-    borderRadius: 8,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  modalButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  modalCancelButton: {
-    backgroundColor: '#F5F5F5',
-  },
-  modalCancelButtonText: {
-    color: '#666666',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  centerContent: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  loadingText: {
-    marginTop: 16,
-    fontSize: 16,
-    color: '#666666',
-  },
-  imageModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.9)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  imageModalContent: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  fullImage: {
-    width: '90%',
-    height: '80%',
-  },
-  closeImageButton: {
-    position: 'absolute',
-    top: 50,
-    right: 20,
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  closeImageButtonText: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: '300',
-  },
-  supermarketsScrollView: {
-    maxHeight: 90,
-    marginBottom: 8,
-  },
-  supermarketsScrollContent: {
-    gap: 8,
-    paddingRight: 8,
-  },
-  supermarketChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  supermarketChipSelected: {
-    backgroundColor: '#E3F2FD',
-    borderColor: '#2196F3',
-  },
-  supermarketChipLogo: {
-    width: undefined,
-    height: 48,
-    aspectRatio: 2,
-    flex: 1,
-    resizeMode: 'contain',
-    borderRadius: 6,
-    // marginRight: 6,
-  },
-  supermarketChipText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#666666',
-  },
-  supermarketChipTextSelected: {
-    color: '#2196F3',
-  },
-  productItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  productItemNoPriceCard: {
-    borderLeftWidth: 3,
-    borderLeftColor: '#FF9800',
-  },
-  noPriceBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFF3E0',
-    borderRadius: 6,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    alignSelf: 'flex-start',
-    marginTop: 2,
-  },
-  noPriceBadgeText: {
-    fontSize: 12,
-    color: '#E65100',
-    fontWeight: '600',
-  },
-  inlinePricePanel: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: '#FFE0B2',
-    gap: 8,
-  },
-  inlinePriceInputRow: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-  },
-  inlinePriceInput: {
-    flex: 1,
-    backgroundColor: '#FFF8E1',
-    borderWidth: 1.5,
-    borderColor: '#FF9800',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-  },
-  inlineConfirmBtn: {
-    width: 42,
-    height: 42,
-    backgroundColor: '#4CAF50',
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  inlineCancelBtn: {
-    width: 42,
-    height: 42,
-    backgroundColor: '#F5F5F5',
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickPricesRow: {
-    gap: 8,
-    paddingRight: 8,
-  },
-  quickPriceChip: {
-    backgroundColor: '#FF9800',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 16,
-  },
-  quickPriceText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  pendingPriceBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#FFF3E0',
-    borderRadius: 8,
-    padding: 10,
-    marginBottom: 12,
-  },
-  pendingPriceText: {
-    fontSize: 12,
-    color: '#E65100',
-    fontWeight: '600',
-    flex: 1,
-  },
-  quickAddBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  draftCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 2,
-    borderColor: '#2196F3',
-    gap: 10,
-  },
-  draftCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  draftCardTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#2196F3',
-  },
-  draftCancelX: {
-    padding: 4,
-  },
-  draftInput: {
-    backgroundColor: '#F5F5F5',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 15,
-    borderWidth: 1.5,
-    borderColor: '#E0E0E0',
-  },
-  draftInputFocused: {
-    borderColor: '#2196F3',
-    backgroundColor: '#E3F2FD',
-  },
-  draftActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  draftMicBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: '#FF9800',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  draftMicBtnActive: {
-    backgroundColor: '#E65100',
-  },
-  draftMicHint: {
-    flex: 1,
-    fontSize: 12,
-    color: '#666',
-    fontStyle: 'italic',
-  },
-  draftConfirmBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: '#2196F3',
-    borderRadius: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  draftConfirmText: {
-    color: '#FFFFFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-});
+    logo: { width: '100%', height: '100%' },
+    notice: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: t.space.sm,
+      padding: t.space.md,
+      borderRadius: t.radius.lg,
+      backgroundColor: t.colors.warningSoft,
+    },
+    noticeText: { ...t.type.footnote, flex: 1, color: t.colors.text },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      backgroundColor: t.colors.surface,
+      borderRadius: t.radius.lg,
+      borderWidth: t.scheme === 'dark' ? StyleSheet.hairlineWidth : 0,
+      borderColor: t.colors.border,
+      paddingRight: t.space.xxs,
+      overflow: 'hidden',
+      ...t.shadow.card,
+    },
+    rowMain: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: t.space.sm,
+      padding: t.space.sm,
+      minHeight: 64,
+    },
+    pressed: { backgroundColor: t.colors.surfacePressed },
+    thumb: { width: 48, height: 48, borderRadius: t.radius.sm, backgroundColor: t.colors.surfaceMuted },
+    rowTexts: { flex: 1, gap: 2 },
+    rowName: { ...t.type.body, color: t.colors.text },
+    rowMeta: { ...t.type.footnote, color: t.colors.textMuted, fontVariant: ['tabular-nums'] },
+    setPrice: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      minHeight: 32,
+      paddingHorizontal: t.space.xs,
+      marginTop: 2,
+      borderRadius: t.radius.pill,
+      backgroundColor: t.colors.warningSoft,
+    },
+    setPriceText: { ...t.type.caption, fontWeight: '700', color: t.colors.warning },
+    stepper: { flexDirection: 'row', alignItems: 'center' },
+    stepperLarge: { gap: t.space.xs },
+    stepperValue: { ...t.type.bodyStrong, minWidth: 24, textAlign: 'center', color: t.colors.text },
+    stepperValueLarge: { ...t.type.subtitle, minWidth: 40 },
+    footerRow: { flexDirection: 'row', alignItems: 'center', gap: t.space.sm },
+    totalLabel: { ...t.type.caption, color: t.colors.textMuted },
+    sheetBody: { gap: t.space.md, paddingBottom: t.space.xs },
+    quantityField: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    fieldLabel: { ...t.type.footnote, fontWeight: '600', color: t.colors.text },
+    chips: { gap: t.space.xs, paddingVertical: 2 },
+    budgetTop: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 4,
+    },
+    budgetOf: { ...t.type.footnote, color: t.colors.textMuted, fontVariant: ['tabular-nums'] },
+    track: { height: 8, borderRadius: 4, backgroundColor: t.colors.surfaceMuted, overflow: 'hidden' },
+    fill: { height: '100%', borderRadius: 4 },
+    budgetMessage: { ...t.type.footnote, color: t.colors.textMuted },
+  });
