@@ -51,6 +51,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: SPLASH_BACKGROUND,
   },
-  // Mesma proporção da splash em HTML: 50% da largura, no máximo 240 px
-  logo: { width: '50%', maxWidth: 240, aspectRatio: 480 / 463 },
+  // Igual à splash em HTML (app/+html.tsx) e à do sistema: ícone de 240 px ao centro
+  logo: { width: 240, height: 240 },
 });

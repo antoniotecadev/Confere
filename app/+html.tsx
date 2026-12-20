@@ -29,7 +29,9 @@ const bootSplashCss = `
   background: #FFFFFF;
   transition: opacity 220ms ease-out;
 }
-#boot-splash img { width: 50vw; max-width: 240px; height: auto; }
+/* Mesmo ícone e tamanho da splash que o Chrome (Android) e o iPhone mostram antes desta,
+   para a passagem entre as duas não se notar */
+#boot-splash img { width: 240px; height: 240px; }
 #boot-splash.hidden { opacity: 0; pointer-events: none; }
 `;
 

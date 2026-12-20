@@ -14,6 +14,12 @@ import { useSpeechAvailable } from '@/hooks/use-speech-available';
  */
 let activeOwner: symbol | null = null;
 
+/**
+ * Silêncio (sem texto novo) que conta como "acabei de falar". O Safari do iPhone continua a ouvir
+ * e nunca marca o resultado como final até alguém parar o reconhecimento; o Chrome pára sozinho.
+ */
+const SILENCE_MS = 1200;
+
 const ERROR_MESSAGES: Partial<Record<ExpoSpeechRecognitionErrorCode, string>> = {
   'not-allowed': 'Sem permissão para usar o microfone. Ativa-a nas definições do telemóvel ou do browser.',
   'service-not-allowed': 'A voz não está disponível aqui. Usa o microfone do teclado para ditar.',
@@ -51,6 +57,7 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
 
   const lastText = useRef('');
   const delivered = useRef(false);
+  const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onResultRef = useRef(onResult);
   useEffect(() => {
     onResultRef.current = onResult;
@@ -62,10 +69,16 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
     onResultRef.current(text);
   }, []);
 
+  const clearSilenceTimer = useCallback(() => {
+    if (silenceTimer.current) clearTimeout(silenceTimer.current);
+    silenceTimer.current = null;
+  }, []);
+
   const finish = useCallback(() => {
+    clearSilenceTimer();
     if (activeOwner === owner) activeOwner = null;
     setListening(false);
-  }, [owner]);
+  }, [clearSilenceTimer, owner]);
 
   useSpeechRecognitionEvent('result', (event) => {
     if (activeOwner !== owner) return;
@@ -73,7 +86,18 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
     if (!text) return;
     lastText.current = text;
     setTranscript(text);
-    if (event.isFinal) deliver(text);
+    clearSilenceTimer();
+    if (event.isFinal) {
+      deliver(text);
+      return;
+    }
+    // A pessoa calou-se: entrega o que foi dito e desliga o microfone (sem precisar de tocar em parar)
+    silenceTimer.current = setTimeout(() => {
+      silenceTimer.current = null;
+      if (activeOwner !== owner) return;
+      deliver(lastText.current);
+      ExpoSpeechRecognitionModule.stop();
+    }, SILENCE_MS);
   });
 
   useSpeechRecognitionEvent('end', () => {
@@ -93,12 +117,13 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
   // Se o ecrã fechar a meio, pára de ouvir
   useEffect(
     () => () => {
+      clearSilenceTimer();
       if (activeOwner === owner) {
         activeOwner = null;
         ExpoSpeechRecognitionModule.abort();
       }
     },
-    [owner]
+    [clearSilenceTimer, owner]
   );
 
   const begin = useCallback(() => {
@@ -139,8 +164,9 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
   }, [available, begin, owner]);
 
   const stop = useCallback(() => {
+    clearSilenceTimer();
     if (activeOwner === owner) ExpoSpeechRecognitionModule.stop();
-  }, [owner]);
+  }, [clearSilenceTimer, owner]);
 
   const toggle = useCallback(() => (listening ? stop() : start()), [listening, start, stop]);
   const clearError = useCallback(() => setError(null), []);
