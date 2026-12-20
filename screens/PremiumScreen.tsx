@@ -18,6 +18,7 @@ import {
   Text,
   View
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 // ─── Pacotes de subscrição ───────────────────────────────────────────────────
 const PACKAGES = [
@@ -128,7 +129,7 @@ export default function PremiumScreen() {
     if (secretTapCount.current >= SECRET_TAPS) {
       secretTapCount.current = 0;
       clearTimeout(secretTapTimer.current!);
-      router.push('/admin/login' as any);
+      router.push(ROUTES.adminLogin);
     }
   };
 
@@ -379,7 +380,7 @@ export default function PremiumScreen() {
         {/* Contact Support Section */}
         <Pressable
           style={styles.contactCard}
-          onPress={() => router.push('/screens/ContactScreen')}>
+          onPress={() => router.push(ROUTES.contact)}>
           <View style={styles.contactContent}>
             <Ionicons name="chatbubbles" size={32} color="#2196F3" />
             <View style={styles.contactTextContainer}>
@@ -419,7 +420,7 @@ export default function PremiumScreen() {
           ))}
         </View>
 
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
+        <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
           <Text style={styles.backButtonText}>Voltar</Text>
         </Pressable>
       </ScrollView>
@@ -622,7 +623,7 @@ export default function PremiumScreen() {
       {/* Contact Support Section (Non-Premium) */}
       <Pressable
         style={styles.contactCard}
-        onPress={() => router.push('/screens/ContactScreen')}>
+        onPress={() => router.push(ROUTES.contact)}>
         <View style={styles.contactContent}>
           <Ionicons name="chatbubbles" size={32} color="#2196F3" />
           <View style={styles.contactTextContainer}>
@@ -648,7 +649,7 @@ export default function PremiumScreen() {
         </View>
       )} */}
 
-      <Pressable style={styles.backButton} onPress={() => router.back()}>
+      <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
         <Text style={styles.backButtonText}>Voltar</Text>
       </Pressable>
     </ScrollView>

@@ -58,7 +58,13 @@ async function networkFirst(request) {
   const cache = await caches.open(CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) cache.put(request, response.clone());
+    if (response.ok) {
+      cache.put(request, response.clone());
+      return response;
+    }
+    // Páginas com parâmetros (/carrinho/123) ou endereços antigos que o alojamento não conhece:
+    // a página inicial carrega a mesma app e o router mostra o ecrã certo a partir do endereço
+    if (response.status === 404) return (await cache.match('/')) || response;
     return response;
   } catch {
     // Sem rede: a página pedida, se estiver guardada; senão a página inicial, que carrega a mesma app

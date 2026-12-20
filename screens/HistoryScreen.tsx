@@ -1,7 +1,7 @@
 import { Comparison, ComparisonsStorage } from '@/utils/comparisons-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   Alert,
@@ -13,11 +13,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { AppHeader } from '@/components/ui';
 
 type FilterType = 'all' | 'correct' | 'errors';
 
 export default function HistoryScreen() {
-  const router = useRouter();
   const [comparisons, setComparisons] = useState<Comparison[]>([]);
   const [filteredComparisons, setFilteredComparisons] = useState<Comparison[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -204,14 +204,7 @@ export default function HistoryScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Text style={styles.backButtonText}>←</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>Histórico</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <AppHeader title="Conferências" subtitle="Os talões que já conferiste" />
 
       {/* Search Bar */}
       <View style={styles.searchContainer}>

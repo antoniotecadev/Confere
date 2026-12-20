@@ -1,6 +1,6 @@
 import { PriceComparisonService, ProductPrice } from '@/services/PriceComparisonService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
     FlatList,
@@ -10,9 +10,9 @@ import {
     TextInput,
     View,
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 export default function PriceComparisonScreen() {
-  const router = useRouter();
   const [products, setProducts] = useState<ProductPrice[]>([]);
   const [filteredProducts, setFilteredProducts] = useState<ProductPrice[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
@@ -146,7 +146,7 @@ export default function PriceComparisonScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
+        <Pressable onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
           <Text style={styles.backButtonText}>←</Text>
         </Pressable>
         <Text style={styles.headerTitle}>Comparar Preços</Text>

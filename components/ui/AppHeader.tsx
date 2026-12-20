@@ -42,19 +42,24 @@ export function AppHeader({
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
-      <View style={styles.bar}>
-        <View style={styles.side}>
-          {back ? <IconButton icon="chevron-back" label="Voltar" onPress={onBack} size={26} /> : null}
+      {/* Ecrãs principais sem botões: o título grande fica logo no topo, sem uma linha vazia por cima */}
+      {large && !back && !actions ? (
+        <View style={styles.topSpace} />
+      ) : (
+        <View style={styles.bar}>
+          <View style={styles.side}>
+            {back ? <IconButton icon="chevron-back" label="Voltar" onPress={onBack} size={26} /> : null}
+          </View>
+          {!large ? (
+            <Text style={styles.compactTitle} numberOfLines={1} accessibilityRole="header">
+              {title}
+            </Text>
+          ) : (
+            <View style={styles.spacer} />
+          )}
+          <View style={[styles.side, styles.actions]}>{actions}</View>
         </View>
-        {!large ? (
-          <Text style={styles.compactTitle} numberOfLines={1} accessibilityRole="header">
-            {title}
-          </Text>
-        ) : (
-          <View style={styles.spacer} />
-        )}
-        <View style={[styles.side, styles.actions]}>{actions}</View>
-      </View>
+      )}
 
       {large ? (
         <View style={styles.largeBlock}>
@@ -81,11 +86,25 @@ const makeStyles = (t: Theme) =>
       paddingHorizontal: t.space.xs,
       paddingBottom: t.space.xs,
     },
-    bar: { minHeight: t.size.touch + 8, flexDirection: 'row', alignItems: 'center' },
-    side: { minWidth: t.size.touch * 2, flexDirection: 'row', alignItems: 'center' },
+    bar: {
+      minHeight: t.size.touch + 8,
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    side: {
+      minWidth: t.size.touch * 2,
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
     actions: { justifyContent: 'flex-end' },
     spacer: { flex: 1 },
-    compactTitle: { ...t.type.bodyStrong, flex: 1, textAlign: 'center', color: t.colors.text },
+    topSpace: { height: t.space.md },
+    compactTitle: {
+      ...t.type.bodyStrong,
+      flex: 1,
+      textAlign: 'center',
+      color: t.colors.text,
+    },
     compactSubtitle: { textAlign: 'center', marginTop: -6 },
     largeBlock: { paddingHorizontal: t.space.xs, gap: 2 },
     largeTitle: { ...t.type.largeTitle, color: t.colors.text },

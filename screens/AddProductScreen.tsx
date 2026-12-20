@@ -10,7 +10,7 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -31,6 +31,7 @@ import MlkitOcr, { OcrBlock, OcrResult } from "rn-mlkit-ocr";
 import { useVoiceInput } from '@/hooks/use-voice-input';
 import { requireEditAccess } from '@/utils/paywall';
 import { toPersistableImageUri } from '@/utils/persistable-image';
+import { cartRoute, goBackOr } from '@/utils/routes';
 
 interface ProductData {
   price: string;
@@ -41,7 +42,6 @@ interface ProductData {
 const OCR_SUPPORTED = Platform.OS !== 'web';
 
 export default function AddProductScreen() {
-  const router = useRouter();
   const params = useLocalSearchParams();
   const { playBeepSound } = useAudioFeedback();
 
@@ -620,7 +620,7 @@ export default function AddProductScreen() {
       await CartsStorage.updateCart(updatedCart);
 
       if (andExit) {
-        router.back();
+        goBackOr(cartRoute(String(params.id)));
         return;
       }
 
@@ -652,7 +652,7 @@ export default function AddProductScreen() {
         <View style={{ marginTop: 20 }} />
       ) : (
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} style={styles.backButton}>
+          <Pressable onPress={() => goBackOr(cartRoute(String(params.id)))} style={styles.backButton}>
             <Text style={styles.backButtonText}>←</Text>
           </Pressable>
           <Text style={styles.headerTitle}>Adicionar Produto</Text>
@@ -1012,7 +1012,7 @@ export default function AddProductScreen() {
               styles.footerCartBtn,
               isLoading && styles.saveButtonDisabled,
             ]}
-            onPress={() => router.back()}
+            onPress={() => goBackOr(cartRoute(String(params.id)))}
             disabled={isLoading}
             accessibilityRole="button"
             accessibilityLabel="Voltar ao carrinho"

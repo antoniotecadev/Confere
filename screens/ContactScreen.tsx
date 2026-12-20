@@ -1,7 +1,7 @@
 import { ContactService } from '@/services/ContactService';
 import { UserService } from '@/services/UserService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,9 +15,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 export default function ContactScreen() {
-  const router = useRouter();
   const [userId, setUserId] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
   const [subject, setSubject] = useState('');
@@ -69,7 +69,7 @@ export default function ContactScreen() {
           [
             {
               text: 'OK',
-              onPress: () => router.back(),
+              onPress: () => goBackOr(ROUTES.more),
             },
           ]
         );
@@ -306,7 +306,7 @@ export default function ContactScreen() {
 
       {/* Back Button */}
       <View style={styles.footer}>
-        <Pressable style={styles.backButton} onPress={() => router.back()}>
+        <Pressable style={styles.backButton} onPress={() => goBackOr(ROUTES.more)}>
           <Ionicons name="arrow-back" size={20} color="#666666" />
           <Text style={styles.backButtonText}>Voltar</Text>
         </Pressable>

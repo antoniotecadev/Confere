@@ -1,6 +1,6 @@
 import { VoiceButton, VoiceStatus } from '@/components/ui/VoiceButton';
 import { requireEditAccess } from '@/utils/paywall';
-import { goBackOr, ROUTES } from '@/utils/routes';
+import { addProductRoute, cartRoute, checkCartRoute, goBackOr, ROUTES } from '@/utils/routes';
 import { Cart, CartItem, CartsStorage } from '@/utils/carts-storage';
 import { extractPrice, parsePrice, parseSpokenItem } from '@/utils/price';
 import { getSupermarketLogo, supermarkets } from '@/utils/supermarkets';
@@ -156,12 +156,7 @@ export default function CartScreen() {
       return;
     }
 
-    router.push({
-      pathname: '/screens/AddProductScreen',
-      params: {
-        id: cartId,
-      },
-    } as any);
+    router.push(addProductRoute(cartId));
   };
 
   const handleEditItem = async (item: CartItem) => {
@@ -601,7 +596,7 @@ export default function CartScreen() {
           {items.length > 0 && cartId && (
             <Pressable
               style={styles.compareButton}
-              onPress={() => router.push(`/screens/ComparisonScreen?cartId=${cartId}`)}>
+              onPress={() => router.push(checkCartRoute(cartId))}>
               <Text style={styles.compareButtonText}>✓ Conferir</Text>
             </Pressable>
           )}
@@ -712,10 +707,10 @@ export default function CartScreen() {
 
                     try {
                       await CartsStorage.saveCart(newCart);
-                      setCartId(newCartId);
-                      // Guarda o id no endereço: recarregar a página (PWA) volta a este carrinho
-                      router.setParams({ id: newCartId });
                       setShowSupermarketModal(false);
+                      // /carrinho/novo → /carrinho/<id>: recarregar a página (PWA) volta a este carrinho,
+                      // e o "voltar" vai para o Início em vez de voltar ao formulário de novo carrinho
+                      router.replace(cartRoute(newCartId));
                     } catch (error) {
                       console.error('Erro ao criar carrinho:', error);
                       Alert.alert('Erro', 'Não foi possível criar o carrinho.');

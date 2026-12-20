@@ -17,7 +17,7 @@ const SW_FILE = path.join(DIST, 'sw.js');
 
 // Não vale a pena guardar à partida: só o ecrã de arranque do próprio iPhone é usado,
 // e as páginas de administração não fazem parte da app dos clientes
-const SKIP = [/^splash\/iphone-/, /^admin\//, /^_expo\/\.routes\.json$/, /^sw\.js$/, /^_sitemap/, /^\+not-found/, /^metadata\.json$/, /\.map$/];
+const SKIP = [/^splash\/iphone-/, /\[/, /^\(/, /^admin\//, /^_expo\/\.routes\.json$/, /^sw\.js$/, /^_sitemap/, /^\+not-found/, /^metadata\.json$/, /\.map$/];
 
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -39,7 +39,8 @@ if (!fs.existsSync(SW_FILE)) {
   process.exit(1);
 }
 
-const hash = crypto.createHash('sha256');
+// O próprio service worker entra na versão: mudar só a estratégia de cache também conta como versão nova
+const hash = crypto.createHash('sha256').update(fs.readFileSync(SW_FILE));
 const urls = [];
 let bytes = 0;
 

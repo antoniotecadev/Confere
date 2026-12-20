@@ -1,7 +1,7 @@
 import { CartsStorage } from '@/utils/carts-storage';
 import { ComparisonsStorage } from '@/utils/comparisons-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {
   Dimensions,
@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
+import { AppHeader } from '@/components/ui';
 
 type PeriodType = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
@@ -28,7 +29,6 @@ interface Statistics {
 }
 
 export default function StatisticsScreen() {
-  const router = useRouter();
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodType>('monthly');
   const [stats, setStats] = useState<Statistics>({
     totalComparisons: 0,
@@ -246,14 +246,7 @@ export default function StatisticsScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Text style={styles.backButtonText}>←</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>Estatísticas</Text>
-        <View style={{ width: 40 }} />
-      </View>
+      <AppHeader title="Estatísticas" subtitle="Quanto gastas e onde" />
 
       <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
         {/* Period Selector */}

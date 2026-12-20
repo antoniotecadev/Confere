@@ -13,6 +13,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -103,7 +104,7 @@ export default function SettingsScreen() {
                       text: 'OK',
                       onPress: () => {
                         loadStats();
-                        router.replace('/screens/HomeScreen');
+                        router.replace(ROUTES.home);
                       },
                     },
                   ]
@@ -153,7 +154,7 @@ export default function SettingsScreen() {
                               text: 'OK',
                               onPress: () => {
                                 loadStats();
-                                router.replace('/screens/HomeScreen');
+                                router.replace(ROUTES.home);
                               },
                             },
                           ]
@@ -180,7 +181,7 @@ export default function SettingsScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
+        <Pressable onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
           <Text style={styles.backButtonText}>←</Text>
         </Pressable>
         <Text style={styles.headerTitle}>Configurações</Text>
@@ -195,7 +196,7 @@ export default function SettingsScreen() {
               styles.premiumCard,
               pressed && styles.premiumCardPressed,
             ]}
-            onPress={() => router.push('/screens/PremiumScreen')}>
+            onPress={() => router.push(ROUTES.premium)}>
             <View style={styles.premiumContent}>
               <Text style={styles.premiumEmoji}>💎</Text>
               <View style={styles.premiumTextContainer}>

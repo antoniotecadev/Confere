@@ -4,7 +4,7 @@ import { Comparison, ComparisonsStorage } from '@/utils/comparisons-storage';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -20,13 +20,14 @@ import {
 } from 'react-native';
 
 import { toPersistableImageUri } from '@/utils/persistable-image';
+import { cartRoute, goBackOr, ROUTES } from '@/utils/routes';
 
 export default function ComparisonScreen() {
-  const router = useRouter();
   const params = useLocalSearchParams();
   const { playPositiveSound, playNegativeSound } = useAudioFeedback();
 
-  const cartId = params.cartId as string | undefined;
+  // /carrinho/<id>/conferir (o `cartId` é dos endereços antigos)
+  const cartId = (params.id ?? params.cartId) as string | undefined;
   
   const [supermarket, setSupermarket] = useState('');
   const [calculatedTotal, setCalculatedTotal] = useState(0);
@@ -44,7 +45,7 @@ export default function ComparisonScreen() {
       loadExistingComparison();
     } else {
       Alert.alert('Erro', 'Carrinho não encontrado.', [
-        { text: 'OK', onPress: () => router.back() },
+        { text: 'OK', onPress: () => goBackOr(cartId ? cartRoute(cartId) : ROUTES.checks) },
       ]);
     }
   }, [cartId]);
@@ -285,7 +286,7 @@ export default function ComparisonScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
+        <Pressable onPress={() => goBackOr(cartId ? cartRoute(cartId) : ROUTES.checks)} style={styles.backButton}>
           <Text style={styles.backButtonText}>←</Text>
         </Pressable>
         <View style={styles.headerContent}>

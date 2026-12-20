@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+
 import React, { useEffect, useState } from 'react';
 import {
   Pressable,
@@ -9,11 +9,11 @@ import {
   TextInput,
   View
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 type PromotionType = 'percentage' | 'buyXPayY' | 'buyXGetDiscount' | 'fixedPrice';
 
 export default function DiscountCalculatorScreen() {
-  const router = useRouter();
 
   const [promotionType, setPromotionType] = useState<PromotionType>('percentage');
   const [originalPrice, setOriginalPrice] = useState('');
@@ -471,7 +471,7 @@ export default function DiscountCalculatorScreen() {
     <View style={styles.container}>
       {/* Header */}
       <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
+        <Pressable onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
         </Pressable>
         <Text style={styles.headerTitle}>Calculadora de Desconto</Text>

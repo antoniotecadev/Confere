@@ -1,6 +1,6 @@
 import { BudgetService, BudgetStats } from '@/services/BudgetService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
@@ -12,9 +12,9 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 export default function BudgetScreen() {
-  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<BudgetStats | null>(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -95,7 +95,7 @@ export default function BudgetScreen() {
 
   const renderHeader = () => (
     <View style={styles.header}>
-      <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+      <TouchableOpacity onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
         <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
       </TouchableOpacity>
       <Text style={styles.headerTitle}>Orçamento Mensal</Text>

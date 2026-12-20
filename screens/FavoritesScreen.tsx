@@ -1,7 +1,7 @@
 import { FavoriteProduct, FavoritesService } from '@/services/FavoritesService';
 import { ShoppingListService } from '@/services/ShoppingListService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+
 import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
@@ -14,9 +14,9 @@ import {
     View,
 } from 'react-native';
 import { LineChart } from 'react-native-chart-kit';
+import { goBackOr, ROUTES } from '@/utils/routes';
 
 export default function FavoritesScreen() {
-  const router = useRouter();
   const [favorites, setFavorites] = useState<FavoriteProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedProduct, setSelectedProduct] = useState<FavoriteProduct | null>(null);
@@ -87,7 +87,7 @@ export default function FavoritesScreen() {
 
   const renderHeader = () => (
     <View style={styles.header}>
-      <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+      <TouchableOpacity onPress={() => goBackOr(ROUTES.more)} style={styles.backButton}>
         <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
       </TouchableOpacity>
       <Text style={styles.headerTitle}>Favoritos</Text>

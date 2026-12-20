@@ -1,6 +1,6 @@
 import { ProductByStore, ShoppingListItem, ShoppingListService } from '@/services/ShoppingListService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -13,9 +13,9 @@ import {
   TextInput,
   View
 } from 'react-native';
+import { AppHeader, IconButton } from '@/components/ui';
 
 export default function ShoppingListScreen() {
-  const router = useRouter();
   const [items, setItems] = useState<ShoppingListItem[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -289,16 +289,15 @@ export default function ShoppingListScreen() {
 
   return (
     <Pressable onPress={() => Keyboard.dismiss()} style={styles.container}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
-          <Text style={styles.backButtonText}>←</Text>
-        </Pressable>
-        <Text style={styles.headerTitle}>Lista de Compras</Text>
-        <Pressable onPress={handleClearAll} style={styles.clearButton}>
-          <Ionicons name="trash-outline" size={24} color="#FFFFFF" />
-        </Pressable>
-      </View>
+      <AppHeader
+        title="Lista de compras"
+        subtitle="O que precisas de comprar"
+        actions={
+          items.length > 0 ? (
+            <IconButton icon="trash-outline" label="Limpar a lista" onPress={handleClearAll} />
+          ) : null
+        }
+      />
 
       {/* Total Estimado */}
       {totalItems > 0 && (

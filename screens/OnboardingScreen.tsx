@@ -1,4 +1,5 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { completeOnboarding } from "@/utils/onboarding";
+import { ROUTES } from "@/utils/routes";
 import { useRouter } from "expo-router";
 import React, { useRef, useState } from "react";
 import {
@@ -11,7 +12,6 @@ import {
   useWindowDimensions,
 } from "react-native";
 
-const ONBOARDING_KEY = "@confere:hasSeenOnboarding";
 
 interface OnboardingSlide {
   id: string;
@@ -68,8 +68,8 @@ export default function OnboardingScreen() {
   }).current;
 
   const handleSkip = async () => {
-    await markOnboardingComplete();
-    router.replace("/screens/HomeScreen");
+    await completeOnboarding();
+    router.replace(ROUTES.home);
   };
 
   const handleNext = () => {
@@ -82,16 +82,8 @@ export default function OnboardingScreen() {
   };
 
   const handleStart = async () => {
-    await markOnboardingComplete();
-    router.replace("/screens/HomeScreen");
-  };
-
-  const markOnboardingComplete = async () => {
-    try {
-      await AsyncStorage.setItem(ONBOARDING_KEY, "true");
-    } catch (error) {
-      console.error("Erro ao salvar status do onboarding:", error);
-    }
+    await completeOnboarding();
+    router.replace(ROUTES.home);
   };
 
   const renderSlide = ({ item }: { item: OnboardingSlide }) => (
