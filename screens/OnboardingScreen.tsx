@@ -1,6 +1,6 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image, type ImageSource } from 'expo-image';
 import { router } from 'expo-router';
-import { useRef, useState, type ComponentProps } from 'react';
+import { useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -15,16 +15,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/ui';
 import type { Theme } from '@/constants/theme';
-import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { useThemedStyles } from '@/hooks/use-theme';
 import { TRIAL_DAYS } from '@/services/PremiumService';
 import { completeOnboarding } from '@/utils/onboarding';
 import { ROUTES } from '@/utils/routes';
 
-type IconName = ComponentProps<typeof Ionicons>['name'];
-
 interface Slide {
   id: string;
-  icon: IconName;
+  image: ImageSource;
   title: string;
   description: string;
 }
@@ -32,19 +30,19 @@ interface Slide {
 const SLIDES: Slide[] = [
   {
     id: 'problema',
-    icon: 'alert-circle-outline',
+    image: require('@/assets/images/onboarding/problema.webp'),
     title: 'Já pagaste mais do que devias?',
     description: 'No caixa, um preço errado ou um produto a dobrar passa facilmente despercebido.',
   },
   {
     id: 'registar',
-    icon: 'cart-outline',
+    image: require('@/assets/images/onboarding/registar.webp'),
     title: 'Regista enquanto compras',
     description: 'Junta os produtos ao carrinho da app, por escrito ou por voz, e vê sempre quanto vais pagar.',
   },
   {
     id: 'conferir',
-    icon: 'checkmark-done-circle-outline',
+    image: require('@/assets/images/onboarding/conferir.webp'),
     title: 'Confere antes de pagar',
     description: 'Compara o total da app com o talão. Se não bater certo, tens a lista e as fotos como prova.',
   },
@@ -52,12 +50,15 @@ const SLIDES: Slide[] = [
 
 /** Apresentação da app (só na primeira abertura): 3 passos e botões presos ao fundo. */
 export default function OnboardingScreen() {
-  const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
+  // Ilustração grande, mas a deixar espaço ao texto e aos botões (iPhone SE incluído)
+  const imageSize = Math.round(Math.min(width - 48, height * 0.4, 320));
   const listRef = useRef<FlatList<Slide>>(null);
   const [index, setIndex] = useState(0);
+  // Altura da área dos slides, para centrar a ilustração e o texto no espaço livre
+  const [slideHeight, setSlideHeight] = useState<number | undefined>(undefined);
   const isLast = index === SLIDES.length - 1;
 
   const finish = async () => {
@@ -94,6 +95,8 @@ export default function OnboardingScreen() {
         ref={listRef}
         data={SLIDES}
         keyExtractor={(slide) => slide.id}
+        style={styles.list}
+        onLayout={(event) => setSlideHeight(event.nativeEvent.layout.height)}
         horizontal
         pagingEnabled
         bounces={false}
@@ -102,10 +105,14 @@ export default function OnboardingScreen() {
         onScrollEndDrag={onScrollEnd}
         getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
         renderItem={({ item }) => (
-          <View style={[styles.slide, { width }]}>
-            <View style={styles.iconCircle}>
-              <Ionicons name={item.icon} size={64} color={theme.colors.primary} />
-            </View>
+          <View style={[styles.slide, { width, height: slideHeight }]}>
+            <Image
+              source={item.image}
+              style={[styles.image, { width: imageSize, height: imageSize }]}
+              contentFit="contain"
+              transition={150}
+              accessible={false}
+            />
             <Text style={styles.title} accessibilityRole="header">
               {item.title}
             </Text>
@@ -144,15 +151,8 @@ const makeStyles = (t: Theme) =>
     pressed: { opacity: 0.6 },
     skipText: { ...t.type.bodyStrong, color: t.colors.primary },
     slide: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: t.space.xxl, gap: t.space.md },
-    iconCircle: {
-      width: 136,
-      height: 136,
-      borderRadius: 68,
-      alignItems: 'center',
-      justifyContent: 'center',
-      backgroundColor: t.colors.primarySoft,
-      marginBottom: t.space.md,
-    },
+    list: { flex: 1 },
+    image: { marginBottom: t.space.xs },
     title: { ...t.type.title, color: t.colors.text, textAlign: 'center', maxWidth: 420 },
     description: { ...t.type.body, color: t.colors.textMuted, textAlign: 'center', maxWidth: 420 },
     footer: { paddingHorizontal: t.space.lg, gap: t.space.md, width: '100%', maxWidth: 560, alignSelf: 'center' },
