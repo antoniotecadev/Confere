@@ -7,12 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { useSpeechAvailable } from '@/hooks/use-speech-available';
+import { recognizerOwner } from '@/hooks/voice-owner';
 
-/**
- * Há um só reconhecedor de voz no dispositivo, mas vários ecrãs/campos ouvem os seus eventos
- * (ex.: o carrinho fica montado por baixo do ecrã de produto). Só o "dono" actual trata os eventos.
- */
-let activeOwner: symbol | null = null;
 
 /**
  * Silêncio (sem texto novo) que conta como "acabei de falar". O Safari do iPhone continua a ouvir
@@ -76,12 +72,12 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
 
   const finish = useCallback(() => {
     clearSilenceTimer();
-    if (activeOwner === owner) activeOwner = null;
+    if (recognizerOwner.current === owner) recognizerOwner.current = null;
     setListening(false);
   }, [clearSilenceTimer, owner]);
 
   useSpeechRecognitionEvent('result', (event) => {
-    if (activeOwner !== owner) return;
+    if (recognizerOwner.current !== owner) return;
     const text = event.results?.[0]?.transcript?.trim() ?? '';
     if (!text) return;
     lastText.current = text;
@@ -94,20 +90,20 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
     // A pessoa calou-se: entrega o que foi dito e desliga o microfone (sem precisar de tocar em parar)
     silenceTimer.current = setTimeout(() => {
       silenceTimer.current = null;
-      if (activeOwner !== owner) return;
+      if (recognizerOwner.current !== owner) return;
       deliver(lastText.current);
       ExpoSpeechRecognitionModule.stop();
     }, SILENCE_MS);
   });
 
   useSpeechRecognitionEvent('end', () => {
-    if (activeOwner !== owner) return;
+    if (recognizerOwner.current !== owner) return;
     deliver(lastText.current);
     finish();
   });
 
   useSpeechRecognitionEvent('error', (event) => {
-    if (activeOwner !== owner) return;
+    if (recognizerOwner.current !== owner) return;
     if (event.error !== 'aborted') {
       setError(ERROR_MESSAGES[event.error] ?? 'Não foi possível reconhecer a voz. Tenta de novo.');
     }
@@ -118,8 +114,8 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
   useEffect(
     () => () => {
       clearSilenceTimer();
-      if (activeOwner === owner) {
-        activeOwner = null;
+      if (recognizerOwner.current === owner) {
+        recognizerOwner.current = null;
         ExpoSpeechRecognitionModule.abort();
       }
     },
@@ -127,7 +123,7 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
   );
 
   const begin = useCallback(() => {
-    activeOwner = owner;
+    recognizerOwner.current = owner;
     setListening(true);
     try {
       ExpoSpeechRecognitionModule.start({
@@ -149,7 +145,7 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
     lastText.current = '';
     delivered.current = false;
 
-    if (activeOwner && activeOwner !== owner) ExpoSpeechRecognitionModule.abort();
+    if (recognizerOwner.current && recognizerOwner.current !== owner) ExpoSpeechRecognitionModule.abort();
 
     if (Platform.OS === 'web') {
       // Na web o pedido de microfone é feito pelo próprio browser, e o iOS exige que start()
@@ -165,7 +161,7 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
 
   const stop = useCallback(() => {
     clearSilenceTimer();
-    if (activeOwner === owner) ExpoSpeechRecognitionModule.stop();
+    if (recognizerOwner.current === owner) ExpoSpeechRecognitionModule.stop();
   }, [clearSilenceTimer, owner]);
 
   const toggle = useCallback(() => (listening ? stop() : start()), [listening, start, stop]);

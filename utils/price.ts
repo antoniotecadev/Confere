@@ -42,14 +42,17 @@ const UNITS: Record<string, number> = {
   quatrocentos: 400, quatrocentas: 400, quinhentos: 500, quinhentas: 500,
   seiscentos: 600, seiscentas: 600, setecentos: 700, setecentas: 700,
   oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900,
+  meio: 0.5, meia: 0.5,
 };
 const MULTIPLIERS: Record<string, number> = {
   mil: 1_000, 'milhão': 1_000_000, milhao: 1_000_000, 'milhões': 1_000_000, milhoes: 1_000_000,
+  'dúzia': 12, duzia: 12, 'dúzias': 12, duzias: 12,
 };
-const FILLER = new Set(['e', 'kz', 'kwanza', 'kwanzas', 'akz', 'de', 'por']);
+// "paus" é como em Angola também se diz kwanzas ("mil paus")
+const FILLER = new Set(['e', 'kz', 'kwanza', 'kwanzas', 'akz', 'paus', 'pau', 'de', 'por']);
 const DECIMAL_WORDS = new Set(['vírgula', 'virgula']);
 
-function isNumberToken(token: string): boolean {
+export function isNumberToken(token: string): boolean {
   return /^\d[\d.,]*$/.test(token) || token in UNITS || token in MULTIPLIERS || DECIMAL_WORDS.has(token);
 }
 
@@ -75,7 +78,8 @@ function composeNumber(tokens: string[]): number | null {
   return found ? total + current : null;
 }
 
-function tokenize(text: string): string[] {
+/** Divide texto falado em palavras (minúsculas, com acentos; "2500kz" → "2500 kz"). */
+export function tokenize(text: string): string[] {
   return text
     .toLowerCase()
     .replace(/(\d)\s*kz\b/g, '$1 kz')
@@ -85,7 +89,8 @@ function tokenize(text: string): string[] {
     .filter(Boolean);
 }
 
-function spokenTokensToPrice(tokens: string[]): number | null {
+/** Valor de uma sequência de palavras numéricas ("dois mil e quinhentos" → 2500). */
+export function spokenTokensToPrice(tokens: string[]): number | null {
   const decimalAt = tokens.findIndex((t) => DECIMAL_WORDS.has(t));
   if (decimalAt === -1) return composeNumber(tokens);
   const integer = composeNumber(tokens.slice(0, decimalAt)) ?? 0;

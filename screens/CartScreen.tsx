@@ -1,9 +1,9 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import {
   AppHeader,
@@ -22,10 +22,13 @@ import {
   VoiceButton,
   VoiceStatus,
 } from '@/components/ui';
+import { SmartMode, type SmartModeHandle } from '@/components/smart-mode/SmartMode';
 import type { Theme } from '@/constants/theme';
+import { newItemId, totalOf, UNDO_MS, useCartActions } from '@/hooks/use-cart-actions';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { useVoiceInput } from '@/hooks/use-voice-input';
-import { CartsStorage, type Cart, type CartItem } from '@/utils/carts-storage';
+import { PremiumService } from '@/services/PremiumService';
+import type { CartItem } from '@/utils/carts-storage';
 import { formatShortDate } from '@/utils/date';
 import { requireEditAccess } from '@/utils/paywall';
 import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
@@ -34,10 +37,6 @@ import { getSupermarketLogo } from '@/utils/supermarkets';
 import { showToast } from '@/utils/toast';
 
 const QUICK_PRICES = [100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 5000];
-/** Tempo para "Desfazer" antes de apagar de vez a foto de um produto removido. */
-const UNDO_MS = 6000;
-
-const totalOf = (items: CartItem[]) => items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 interface EditDraft {
@@ -54,8 +53,9 @@ export default function CartScreen() {
   const params = useLocalSearchParams<{ id: string }>();
   const cartId = String(params.id);
 
-  // undefined = a carregar; null = não existe
-  const [cart, setCart] = useState<Cart | null | undefined>(undefined);
+  const cartActions = useCartActions(cartId);
+  const { cart, persist, removeItem: removeFromCart, restoreItem } = cartActions;
+  const smartRef = useRef<SmartModeHandle>(null);
   const items = cart?.items ?? [];
 
   // Adição rápida
@@ -69,42 +69,6 @@ export default function CartScreen() {
   const [priceInput, setPriceInput] = useState('');
   const [priceError, setPriceError] = useState<string | null>(null);
   const [viewImage, setViewImage] = useState<string | null>(null);
-
-  const pendingPhotoDeletes = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-
-  const load = useCallback(async () => {
-    try {
-      setCart(await CartsStorage.getCartById(cartId));
-    } catch (error) {
-      console.error('Erro ao carregar carrinho:', error);
-      setCart(null);
-    }
-  }, [cartId]);
-
-  // Recarrega ao voltar do ecrã de adicionar produto
-  useFocusEffect(
-    useCallback(() => {
-      void load();
-    }, [load]),
-  );
-
-  // Ao sair do ecrã, as fotos de produtos removidos (sem "Desfazer") são apagadas logo
-  useEffect(() => {
-    const pending = pendingPhotoDeletes.current;
-    return () => pending.forEach((timer) => clearTimeout(timer));
-  }, []);
-
-  const persist = async (nextItems: CartItem[]) => {
-    if (!cart) return;
-    const next: Cart = { ...cart, items: nextItems, total: totalOf(nextItems) };
-    setCart(next);
-    try {
-      await CartsStorage.updateCart(next);
-    } catch (error) {
-      console.error('Erro ao guardar carrinho:', error);
-      showToast('Não foi possível guardar a alteração.', { tone: 'danger' });
-    }
-  };
 
   // ── Voz ──────────────────────────────────────────────────────────────────
   // No nome aceita a frase toda ("arroz dois mil"); no preço só o valor
@@ -135,7 +99,7 @@ export default function CartScreen() {
       return;
     }
     if (!(await requireEditAccess())) return;
-    const product: CartItem = { id: Date.now().toString(), name, price: parsePrice(quickPrice) || 0, quantity: 1 };
+    const product: CartItem = { id: newItemId(), name, price: parsePrice(quickPrice) || 0, quantity: 1 };
     await persist([...items, product]);
     setQuickName('');
     setQuickPrice('');
@@ -176,41 +140,11 @@ export default function CartScreen() {
   const removeItem = async (item: CartItem) => {
     if (!(await requireEditAccess())) return;
     setEditing(null);
-    const index = items.findIndex((it) => it.id === item.id);
-    const remaining = items.filter((it) => it.id !== item.id);
-    await persist(remaining);
-
     // A foto só é apagada se a pessoa não desfizer
-    if (Platform.OS !== 'web' && item.imageUri) {
-      const uri = item.imageUri;
-      pendingPhotoDeletes.current.set(
-        item.id,
-        setTimeout(() => {
-          pendingPhotoDeletes.current.delete(item.id);
-          try {
-            const photo = new File(uri);
-            if (photo.exists) photo.delete();
-          } catch (error) {
-            console.warn('Erro ao apagar foto:', error);
-          }
-        }, UNDO_MS),
-      );
-    }
-
+    const index = await removeFromCart(item);
     showToast(`${item.name} removido`, {
       duration: UNDO_MS - 500,
-      action: {
-        label: 'Desfazer',
-        onPress: async () => {
-          const timer = pendingPhotoDeletes.current.get(item.id);
-          if (timer) clearTimeout(timer);
-          pendingPhotoDeletes.current.delete(item.id);
-          const current = (await CartsStorage.getCartById(cartId))?.items ?? remaining;
-          const restored = [...current];
-          restored.splice(Math.min(index, restored.length), 0, item);
-          await persist(restored);
-        },
-      },
+      action: { label: 'Desfazer', onPress: () => void restoreItem(item, index) },
     });
   };
 
@@ -230,6 +164,16 @@ export default function CartScreen() {
     }
     await persist(items.map((it) => (it.id === pricing.id ? { ...it, price: value } : it)));
     setPricing(null);
+  };
+
+  // Abre tudo no mesmo toque (o iPhone só liga microfone, som e voz com um gesto)
+  const openSmartMode = () => {
+    const access = PremiumService.peekAccess();
+    if (access?.canEdit) {
+      smartRef.current?.open();
+      return;
+    }
+    void requireEditAccess().then((ok) => ok && smartRef.current?.open());
   };
 
   const addWithDetails = async () => {
@@ -264,6 +208,8 @@ export default function CartScreen() {
 
   const listHeader = (
     <View style={styles.headerContent}>
+      {quickVoice.available ? <SmartModeButton onPress={openSmartMode} /> : null}
+
       {/* Adição rápida: o mais usado no supermercado, sempre à mão */}
       <Card>
         <TextField
@@ -470,7 +416,45 @@ export default function CartScreen() {
       </Sheet>
 
       <ImageViewer uri={viewImage} onClose={() => setViewImage(null)} />
+
+      <SmartMode
+        ref={smartRef}
+        actions={cartActions}
+        budget={cart.dailyBudget || undefined}
+        onCheck={() => router.push(checkCartRoute(cartId))}
+      />
     </Screen>
+  );
+}
+
+/** Entrada do modo inteligente: registar por voz, sem tocar em campos. */
+function SmartModeButton({ onPress }: { onPress: () => void }) {
+  const styles = useThemedStyles(makeStyles);
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="Modo inteligente. Fala e eu registo os produtos."
+      style={({ pressed }) => [styles.smartButton, pressed && styles.smartPressed]}
+      testID="smart-mode-button"
+    >
+      <LinearGradient
+        colors={['#0EA5E9', '#2563EB', '#4F46E5']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <View style={styles.smartIcon}>
+        <Ionicons name="sparkles" size={24} color="#FFFFFF" />
+      </View>
+      <View style={styles.flex}>
+        <Text style={styles.smartTitle}>Modo inteligente</Text>
+        <Text style={styles.smartSubtitle}>Fala e eu registo</Text>
+      </View>
+      <View style={styles.smartMic}>
+        <Ionicons name="mic" size={22} color="#1D4ED8" />
+      </View>
+    </Pressable>
   );
 }
 
@@ -674,4 +658,34 @@ const makeStyles = (t: Theme) =>
     track: { height: 8, borderRadius: 4, backgroundColor: t.colors.surfaceMuted, overflow: 'hidden' },
     fill: { height: '100%', borderRadius: 4 },
     budgetMessage: { ...t.type.footnote, color: t.colors.textMuted },
+    smartButton: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: t.space.sm,
+      minHeight: 72,
+      paddingHorizontal: t.space.md,
+      paddingVertical: t.space.sm,
+      borderRadius: t.radius.xl,
+      overflow: 'hidden',
+      boxShadow: '0px 6px 18px rgba(37, 99, 235, 0.35)',
+    },
+    smartPressed: { opacity: 0.88, transform: [{ scale: 0.99 }] },
+    smartIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    },
+    smartTitle: { ...t.type.bodyStrong, color: '#FFFFFF' },
+    smartSubtitle: { ...t.type.caption, color: 'rgba(255, 255, 255, 0.88)' },
+    smartMic: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#FFFFFF',
+    },
   });

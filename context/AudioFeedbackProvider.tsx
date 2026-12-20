@@ -1,164 +1,165 @@
-import { createAudioPlayer } from 'expo-audio';
+import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
 import * as Haptics from 'expo-haptics';
 import type { ReactNode } from 'react';
-import React, { createContext, useContext, useEffect, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { Platform } from 'react-native';
+
 export type FeedbackType = 'positive' | 'negative' | 'beep';
+/** Sons do modo inteligente (além dos três de sempre). */
+export type SoundName = FeedbackType | 'smartOn' | 'smartOff' | 'remove' | 'notUnderstood' | 'ask';
 
-interface AudioFeedbackContextType {
-    playFeedbackSound: (type: FeedbackType, vibrationDuration?: number) => void;
-    playPositiveSound: () => void;
-    playNegativeSound: () => void;
-    playBeepSound: () => void;
-    stopAllSounds: () => void;
-}
-
-const noopFeedback: AudioFeedbackContextType = {
-    playFeedbackSound: () => {},
-    playPositiveSound: () => {},
-    playNegativeSound: () => {},
-    playBeepSound: () => {},
-    stopAllSounds: () => {},
+const SOURCES: Record<SoundName, number> = {
+  positive: require('@/assets/sounds/positive.mp3'),
+  negative: require('@/assets/sounds/negative.mp3'),
+  beep: require('@/assets/sounds/beep.mp3'),
+  smartOn: require('@/assets/sounds/smart-on.wav'),
+  smartOff: require('@/assets/sounds/smart-off.wav'),
+  remove: require('@/assets/sounds/remove.wav'),
+  notUnderstood: require('@/assets/sounds/not-understood.wav'),
+  ask: require('@/assets/sounds/ask.wav'),
 };
 
-const AudioFeedbackContext = createContext<AudioFeedbackContextType>(noopFeedback);
+const HAPTIC: Partial<Record<SoundName, Haptics.NotificationFeedbackType>> = {
+  positive: Haptics.NotificationFeedbackType.Success,
+  negative: Haptics.NotificationFeedbackType.Error,
+  beep: Haptics.NotificationFeedbackType.Success,
+  notUnderstood: Haptics.NotificationFeedbackType.Warning,
+};
 
-interface AudioFeedbackProviderProps {
-    children: ReactNode;
+interface AudioFeedbackContextType {
+  playFeedbackSound: (type: FeedbackType) => void;
+  playPositiveSound: () => void;
+  playNegativeSound: () => void;
+  playBeepSound: () => void;
+  /** Toca qualquer som (com vibração leve no telemóvel). */
+  playSound: (name: SoundName) => void;
+  /**
+   * Prepara os sons para tocarem mais tarde sem toque (chamar dentro de um toque).
+   * No iPhone, um som só pode tocar "sozinho" depois de ter tocado uma vez num gesto.
+   */
+  unlock: (names: SoundName[]) => void;
+  stopAllSounds: () => void;
 }
 
-/**
- * Provider que inicializa e gerencia os players de áudio globalmente
- * Coloque no _layout.tsx para disponibilizar em todo o app
- */
-export function AudioFeedbackProvider({ children }: AudioFeedbackProviderProps) {
-    // Usar useRef para os players persistirem entre renders
-    const playersRef = useRef<{
-        positive: any;
-        negative: any;
-        beep: any;
-    } | null>(null);
+const noop = () => {};
+const AudioFeedbackContext = createContext<AudioFeedbackContextType>({
+  playFeedbackSound: noop,
+  playPositiveSound: noop,
+  playNegativeSound: noop,
+  playBeepSound: noop,
+  playSound: noop,
+  unlock: noop,
+  stopAllSounds: noop,
+});
 
-    const isReleasedRef = useRef(false);
+/** Sons de retorno da app. Os players são criados só quando um som é usado pela primeira vez. */
+export function AudioFeedbackProvider({ children }: { children: ReactNode }) {
+  const players = useRef(new Map<SoundName, AudioPlayer>());
+  const released = useRef(false);
 
-    // Inicializar players em useEffect para não crashar o render body
-    useEffect(() => {
-        if (playersRef.current || isReleasedRef.current) return;
-        try {
-            playersRef.current = {
-                positive: createAudioPlayer(require('@/assets/sounds/positive.mp3')),
-                negative: createAudioPlayer(require('@/assets/sounds/negative.mp3')),
-                beep: createAudioPlayer(require('@/assets/sounds/beep.mp3')),
-            };
-        } catch (error) {
-            console.warn('AudioFeedbackProvider: falha ao inicializar players:', error);
-        }
-    }, []);
-
-    /**
-     * Toca um som de feedback e vibra o dispositivo
-     */
-    const playFeedbackSound = (
-        type: FeedbackType,
-        vibrationDuration: number = 100
-    ): void => {
-        if (isReleasedRef.current || !playersRef.current) return;
-
-        try {
-            const player = type === 'positive'
-                ? playersRef.current.positive
-                : (type === 'negative' ? playersRef.current.negative : playersRef.current.beep);
-
-            // Reiniciar o som para o início
-            player.seekTo(0);
-
-            // Tocar o som
-            player.play();
-
-            // Vibrar o dispositivo
-            Haptics.notificationAsync(type === 'positive' ? Haptics.NotificationFeedbackType.Success : (type == 'negative' ? Haptics.NotificationFeedbackType.Error : Haptics.NotificationFeedbackType.Warning));
-        } catch (error) {
-            console.warn('Erro ao tocar som de feedback:', error);
-        }
-    };
-
-    /**
-     * Atalho para tocar som positivo
-     */
-    const playPositiveSound = (): void => {
-        playFeedbackSound('positive');
-    };
-
-    /**
-     * Atalho para tocar som negativo
-     */
-    const playNegativeSound = (): void => {
-        playFeedbackSound('negative');
-    };
-
-    const playBeepSound = (): void => {
-        playFeedbackSound('beep');
+  const getPlayer = useCallback((name: SoundName): AudioPlayer | null => {
+    if (released.current) return null;
+    let player = players.current.get(name);
+    if (!player) {
+      try {
+        player = createAudioPlayer(SOURCES[name]);
+        players.current.set(name, player);
+      } catch (error) {
+        console.warn('Som indisponível:', name, error);
+        return null;
+      }
     }
+    return player;
+  }, []);
 
-    /**
-     * Para a reprodução de todos os sons
-     */
-    const stopAllSounds = (): void => {
-        if (isReleasedRef.current || !playersRef.current) return;
-
-        try {
-            playersRef.current.positive.pause();
-            playersRef.current.negative.pause();
-            playersRef.current.beep.pause();
-        } catch (error) {
-            console.warn('Erro ao parar sons:', error);
+  const playSound = useCallback(
+    (name: SoundName) => {
+      const player = getPlayer(name);
+      if (!player) return;
+      try {
+        player.volume = 1;
+        void player.seekTo(0);
+        player.play();
+        const haptic = HAPTIC[name];
+        if (Platform.OS !== 'web') {
+          if (haptic !== undefined) void Haptics.notificationAsync(haptic);
+          else void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         }
-    };
+      } catch (error) {
+        console.warn('Erro ao tocar som:', error);
+      }
+    },
+    [getPlayer]
+  );
 
-    // Limpar os players quando o Provider for destruído
-    useEffect(() => {
-        return () => {
-            if (!isReleasedRef.current && playersRef.current) {
-                isReleasedRef.current = true;
-
-                try {
-                    playersRef.current.positive.release();
-                    playersRef.current.negative.release();
-                    playersRef.current.beep.release();
-                } catch (error) {
-                    console.warn('Erro ao liberar players:', error);
-                }
-
-                playersRef.current = null;
+  const unlock = useCallback(
+    (names: SoundName[]) => {
+      if (Platform.OS !== 'web') return;
+      for (const name of names) {
+        const player = getPlayer(name);
+        if (!player) continue;
+        try {
+          player.volume = 0;
+          player.play();
+          setTimeout(() => {
+            try {
+              player.pause();
+              void player.seekTo(0);
+              player.volume = 1;
+            } catch {
+              // ignorar
             }
-        };
-    }, []);
+          }, 60);
+        } catch {
+          // ignorar
+        }
+      }
+    },
+    [getPlayer]
+  );
 
-    return (
-        <AudioFeedbackContext.Provider
-            value={{
-                playFeedbackSound,
-                playPositiveSound,
-                playNegativeSound,
-                playBeepSound,
-                stopAllSounds
-            }}
-        >
-            {children}
-        </AudioFeedbackContext.Provider>
-    );
+  const stopAllSounds = useCallback(() => {
+    players.current.forEach((player) => {
+      try {
+        player.pause();
+      } catch {
+        // ignorar
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const map = players.current;
+    return () => {
+      released.current = true;
+      map.forEach((player) => {
+        try {
+          player.release();
+        } catch {
+          // ignorar
+        }
+      });
+      map.clear();
+    };
+  }, []);
+
+  const value = useMemo<AudioFeedbackContextType>(
+    () => ({
+      playSound,
+      unlock,
+      stopAllSounds,
+      playFeedbackSound: (type) => playSound(type),
+      playPositiveSound: () => playSound('positive'),
+      playNegativeSound: () => playSound('negative'),
+      playBeepSound: () => playSound('beep'),
+    }),
+    [playSound, stopAllSounds, unlock]
+  );
+
+  return <AudioFeedbackContext.Provider value={value}>{children}</AudioFeedbackContext.Provider>;
 }
 
-/**
- * Hook para acessar as funções de feedback de áudio em qualquer componente
- * 
- * @example
- * const { playPositiveSound, playNegativeSound, playBeepSound } = useAudioFeedback();
- * 
- * // Usar em qualquer lugar:
- * playPositiveSound();
- * playNegativeSound();
- * playBeepSound();
- */
+/** Sons de retorno: `const { playBeepSound, playSound } = useAudioFeedback();` */
 export function useAudioFeedback(): AudioFeedbackContextType {
-    return useContext(AudioFeedbackContext);
+  return useContext(AudioFeedbackContext);
 }
