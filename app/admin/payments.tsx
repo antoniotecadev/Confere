@@ -15,7 +15,7 @@ import {
     AdminPaymentsService,
     PaymentsPage,
 } from '@/services/AdminPaymentsService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {

@@ -1,8 +1,8 @@
 import useUtils from '@/hooks/useUtils';
 import { PremiumService } from '@/services/PremiumService';
 import { UserService } from '@/services/UserService';
-import { Ionicons } from '@expo/vector-icons';
-import NetInfo from '@react-native-community/netinfo';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { isOnline } from '@/services/network';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
@@ -142,21 +142,17 @@ export default function PremiumScreen() {
 
   const loadPremiumStatus = async () => {
     try {
-
-      // 1. Verificar conexão PRIMEIRO (rápido)
-      const networkState = await NetInfo.fetch();
-      const isOnline = networkState.isConnected && networkState.isInternetReachable;
-
+      const online = await isOnline();
       const id = await UserService.getUserId();
 
-      const premiumStatus = await PremiumService.getPremiumStatus({ isOnline });
+      const premiumStatus = await PremiumService.getPremiumStatus();
       setIsPremium(premiumStatus.isPremium);
       setExpiresAt(premiumStatus.expiresAt);
       setStatus(premiumStatus.status);
       setLastSync(premiumStatus.lastSync || 0);
       setUserId(id);
-      if (!isOnline) {
-        Alert.alert('Sem Conexão', 'Carregando status Premium do cache local. \nOs dados podem estar desatualizados. \nConecte-se à internet para verificar o status mais recente.');
+      if (!online) {
+        Alert.alert('Sem internet', 'Estás a ver o último estado guardado. Liga-te à internet para o atualizar.');
       }
     } catch (error) {
       console.error('Erro ao carregar status Premium:', error);

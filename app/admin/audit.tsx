@@ -9,7 +9,7 @@
 
 import { database } from '@/config/firebaseConfig';
 import { AuditAction } from '@/services/AuditLogService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { endBefore, get, limitToLast, onValue, orderByChild, query, ref } from 'firebase/database';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {

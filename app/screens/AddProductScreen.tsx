@@ -1,20 +1,16 @@
-import { extractPrice } from '@/components/ui/PriceVoiceInput';
+import { VoiceButton, VoiceStatus } from '@/components/ui/VoiceButton';
 import CustomPhotoModal from "@/components/ui/CustomPhotoModal";
 import { useAudioFeedback } from "@/context/AudioFeedbackProvider";
 import { FavoritesService } from "@/services/FavoritesService";
 import { PriceAlertService } from "@/services/PriceAlertService";
 import { PriceComparisonService } from "@/services/PriceComparisonService";
 import { Cart, CartItem, CartsStorage } from "@/utils/carts-storage";
-import { parsePrice } from "@/utils/price";
+import { extractPrice, parsePrice, parseSpokenItem } from "@/utils/price";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from 'expo-speech-recognition';
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -32,7 +28,8 @@ import {
 } from "react-native";
 import MlkitOcr, { OcrBlock, OcrResult } from "rn-mlkit-ocr";
 
-import { useSpeechAvailable } from '@/hooks/use-speech-available';
+import { useVoiceInput } from '@/hooks/use-voice-input';
+import { requireEditAccess } from '@/utils/paywall';
 import { toPersistableImageUri } from '@/utils/persistable-image';
 
 interface ProductData {
@@ -44,7 +41,6 @@ interface ProductData {
 const OCR_SUPPORTED = Platform.OS !== 'web';
 
 export default function AddProductScreen() {
-  const speechAvailable = useSpeechAvailable();
   const router = useRouter();
   const params = useLocalSearchParams();
   const { playBeepSound } = useAudioFeedback();
@@ -69,8 +65,6 @@ export default function AddProductScreen() {
 
   // Microfone único contextual
   const [focusedField, setFocusedField] = useState<"name" | "price">("name");
-  const [voiceListening, setVoiceListening] = useState(false);
-  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   // Estados para OCR
   const cameraRef = useRef<CameraView>(null);
@@ -147,18 +141,17 @@ export default function AddProductScreen() {
     }
   }, [name]);
 
-  // Microfone único — escreve no campo em foco
-  useSpeechRecognitionEvent('result', (event) => {
-    const transcript = event.results?.[0]?.transcript ?? '';
-    if (!transcript) return;
-    if (focusedField === 'name') {
-      setName(transcript);
-    } else {
-      setPrice(extractPrice(transcript));
+  // Voz: no campo "nome" aceita a frase toda ("arroz dois mil e quinhentos"); no "preço" só o valor
+  const voice = useVoiceInput((text) => {
+    if (focusedField === 'price') {
+      const spokenPrice = extractPrice(text);
+      if (spokenPrice) setPrice(spokenPrice);
+      return;
     }
+    const spoken = parseSpokenItem(text);
+    if (spoken.name) setName(spoken.name);
+    if (spoken.price) setPrice(spoken.price);
   });
-  useSpeechRecognitionEvent('end', () => setVoiceListening(false));
-  useSpeechRecognitionEvent('error', () => setVoiceListening(false));
 
   const loadFavorites = async () => {
     const favorites = await FavoritesService.detectFrequentProducts(2);
@@ -284,21 +277,6 @@ export default function AddProductScreen() {
     setImageUri(null);
   };
 
-  const startVoiceListening = async () => {
-    setVoiceError(null);
-    const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-    if (!granted) {
-      setVoiceError('Permissão de microfone negada');
-      return;
-    }
-    setVoiceListening(true);
-    ExpoSpeechRecognitionModule.start({ lang: 'pt-PT', interimResults: false, maxAlternatives: 1 });
-  };
-
-  const stopVoiceListening = () => {
-    ExpoSpeechRecognitionModule.stop();
-    setVoiceListening(false);
-  };
 
   const validateForm = (): boolean => {
     if (!name.trim()) {
@@ -332,6 +310,7 @@ export default function AddProductScreen() {
 
   const handleSaveProduct = async (andExit = false) => {
     if (!validateForm()) return;
+    if (!(await requireEditAccess())) return;
 
     const priceValue = price.trim() ? parsePrice(price) : 0;
     const quantityValue = parseInt(quantity);
@@ -1002,23 +981,10 @@ export default function AddProductScreen() {
 
       {/* Footer with Save Button */}
       <View style={styles.footer}>
-        {voiceError ? (
-          <Text style={styles.voiceError}>{voiceError}</Text>
-        ) : null}
+        <VoiceStatus voice={voice} />
         <View style={styles.footerRow}>
           {/* Microfone (só se o dispositivo/browser suportar reconhecimento de voz) */}
-          {speechAvailable && (
-            <Pressable
-              style={[
-                styles.footerMicBtn,
-                voiceListening && styles.footerMicBtnActive,
-              ]}
-              onPressIn={startVoiceListening}
-              onPressOut={stopVoiceListening}
-            >
-              <MaterialIcons name="mic" size={24} color="#FFFFFF" />
-            </Pressable>
-          )}
+          <VoiceButton voice={voice} label={focusedField === 'price' ? 'preço' : 'nome e preço'} size={52} />
           {/* Adicionar Produto */}
           <Pressable
             style={[
@@ -1027,6 +993,8 @@ export default function AddProductScreen() {
             ]}
             onPress={() => handleSaveProduct(false)}
             disabled={isLoading}
+            accessibilityRole="button"
+            accessibilityLabel="Adicionar produto ao carrinho"
           >
             {isLoading ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
@@ -1046,6 +1014,8 @@ export default function AddProductScreen() {
             ]}
             onPress={() => router.back()}
             disabled={isLoading}
+            accessibilityRole="button"
+            accessibilityLabel="Voltar ao carrinho"
           >
             <MaterialIcons name="shopping-cart" size={24} color="#2196F3" />
           </Pressable>

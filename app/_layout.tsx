@@ -1,14 +1,18 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { Stack } from 'expo-router';
+import { DarkTheme, DefaultTheme, ThemeProvider, type Theme as NavTheme } from 'expo-router/react-navigation';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useMemo } from 'react';
+import { AppState, Platform } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
+import { PaywallHost } from '@/components/PaywallHost';
 import { WebAlertHost } from '@/components/web-alert-host';
 import { AudioFeedbackProvider } from '@/context/AudioFeedbackProvider';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import { useTheme } from '@/hooks/use-theme';
 import { initNotifications } from '@/services/NotificationService';
+import { PremiumService } from '@/services/PremiumService';
+import { hideBootSplash } from '@/utils/boot-splash';
 import { installWebAlert } from '@/utils/web-alert';
 
 // Na web, o Alert.alert do react-native-web não faz nada: substitui-o por um modal
@@ -17,33 +21,54 @@ if (Platform.OS === 'web') {
 }
 
 export default function RootLayout() {
-  const colorScheme = useColorScheme();
+  const theme = useTheme();
 
   useEffect(() => {
+    // A app já arrancou: tira a splash em HTML (web). A SplashScreen é igual, por isso não há salto.
+    hideBootSplash();
     initNotifications();
+
+    // Calcula o acesso (Premium / teste grátis) ao abrir e sempre que a app volta ao primeiro plano
+    void PremiumService.getAccess();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void PremiumService.getAccess();
+    });
+    return () => subscription.remove();
   }, []);
 
+  // O fundo da navegação usa as cores do tema: evita o "flash" branco entre ecrãs e no modo escuro
+  const navigationTheme = useMemo<NavTheme>(() => {
+    const base = theme.scheme === 'dark' ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: theme.colors.primary,
+        background: theme.colors.background,
+        card: theme.colors.surface,
+        text: theme.colors.text,
+        border: theme.colors.border,
+      },
+    };
+  }, [theme]);
+
   return (
-    <AudioFeedbackProvider>
-        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-          <Stack screenOptions={{ headerShown: false }}>
-            <Stack.Screen name="index" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/SplashScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/OnboardingScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/HomeScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/CartScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/AddProductScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/ComparisonScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/StatisticsScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/HistoryScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/SettingsScreen" options={{ headerShown: false }} />
-            <Stack.Screen name="screens/PriceComparisonScreen" options={{ headerShown: false }} />
-            {/* Admin — carregado lazily, só quando navegado */}
-            <Stack.Screen name="admin" options={{ headerShown: false }} />
-          </Stack>
-          <StatusBar style="auto" />
+    <SafeAreaProvider>
+      <AudioFeedbackProvider>
+        <ThemeProvider value={navigationTheme}>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: theme.colors.background },
+              // Na web a transição é instantânea (o browser não anima bem); no telemóvel usa a nativa
+              animation: Platform.OS === 'web' ? 'none' : 'default',
+            }}
+          />
+          <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
+          <PaywallHost />
           {Platform.OS === 'web' && <WebAlertHost />}
         </ThemeProvider>
-    </AudioFeedbackProvider>
+      </AudioFeedbackProvider>
+    </SafeAreaProvider>
   );
 }

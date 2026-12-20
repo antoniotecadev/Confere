@@ -3,12 +3,53 @@
 ## 📋 Visão Geral
 
 Sistema de verificação Premium com arquitetura **offline-first** que permite:
+- ✅ **Teste grátis de 7 dias** com acesso total, a contar da primeira abertura
+- ✅ Depois do teste, sem Premium, **só criar e editar carrinhos fica bloqueado** (ver tudo continua livre)
 - ✅ Uso offline após verificação inicial
 - ✅ Validação local com timestamp criptografado
 - ✅ Migração de dispositivos via código de 6 dígitos
 - ✅ Sincronização com Firebase quando online
 - ✅ Modais amigáveis para todos os estados
 - ✅ Proteção contra fraude e manipulação
+
+---
+
+## 🎁 Teste grátis e regras de acesso
+
+O acesso tem 3 estados (`AccessState` em `services/PremiumService.ts`):
+
+| Estado    | Quando                                               | Pode criar/editar carrinhos |
+|-----------|------------------------------------------------------|-----------------------------|
+| `trial`   | Nos primeiros 7 dias (`TRIAL_DAYS`) desde a 1.ª abertura | Sim                     |
+| `premium` | Pagamento aprovado e dentro da validade              | Sim                         |
+| `expired` | Teste terminado e sem Premium válido                 | **Não**                     |
+
+**O que fica bloqueado em `expired`:** criar carrinho, adicionar/editar/remover produtos, adição rápida, preço inline e
+alterar o supermercado de um carrinho. **Continua livre:** ver carrinhos antigos, Início, histórico de conferências,
+estatísticas, lista de compras, orçamento, favoritos, preços, calculadora, definições, Premium e contacto.
+
+**Início do teste:**
+- Guardado no dispositivo (`confere_trial_started_at` no secure-storage) na primeira vez que o acesso é calculado.
+- Também em `users/{userId}/trialStartedAt` no Firebase, escrito uma única vez. Prevalece sempre a data mais antiga,
+  para o teste não recomeçar ao reinstalar a app nativa (o `userId` vem do dispositivo).
+- Na web, apagar os dados do browser cria um `userId` novo e o teste recomeça. É uma limitação aceite.
+
+**Regra necessária no Realtime Database** (sem ela a escrita é recusada com `PERMISSION_DENIED`; a app continua a
+funcionar só com a data local):
+
+```json
+"users": {
+  "$userId": {
+    "trialStartedAt": {
+      ".read": true,
+      ".write": "!data.exists() && newData.isNumber() && newData.val() <= now"
+    }
+  }
+}
+```
+
+**Nunca bloqueia por falta de rede:** o acesso é calculado primeiro com os dados locais (instantâneo e offline);
+depois confirma no Firebase com limite de 8 s (`withTimeout`). Se falhar, fica com os dados locais em silêncio.
 
 ---
 
@@ -23,7 +64,7 @@ Sistema de verificação Premium com arquitetura **offline-first** que permite:
                        │
                        ▼
          ┌─────────────────────────────┐
-         │  usePremiumGuard() Hook     │
+         │  requireEditAccess()        │
          └──────────┬──────────────────┘
                     │
                     ▼
@@ -68,7 +109,7 @@ Sistema de verificação Premium com arquitetura **offline-first** que permite:
                │        │
                ▼        ▼
       ┌────────────┐  ┌──────────────────┐
-      │ Libera     │  │ PremiumBlockModal│
+      │ Libera     │  │ PaywallHost      │
       │ Acesso     │  │ (pending/expired)│
       └────────────┘  └──────────────────┘
 ```
@@ -105,13 +146,17 @@ Sistema de verificação Premium com arquitetura **offline-first** que permite:
 
 **Métodos Principais:**
 
-#### `isPremium(): Promise<boolean>`
-- **Objetivo:** Verificar se usuário tem Premium ativo
+#### `getAccess({ refresh = true }): Promise<Access>`
+- **Objetivo:** Calcular o acesso (`trial`, `premium` ou `expired`), com `canEdit`, `trialDaysLeft`, `trialEndsAt`,
+  `premiumExpiresAt` e `paymentStatus`.
 - **Fluxo:**
-  1. Lê status local (SecureStore)
-  2. Verifica expiração
-  3. Se expirado/inválido → tenta Firebase
-  4. Retorna true/false
+  1. Calcula com os dados locais e notifica logo os ouvintes (`subscribe`/`peekAccess`)
+  2. Com `refresh`, confirma no Firebase (timeout de 8 s) e sincroniza o início do teste
+  3. Volta a notificar com o resultado final
+- Chamado no arranque (`app/_layout.tsx`) e sempre que a app volta ao primeiro plano.
+
+#### `isPremium(): Promise<boolean>`
+- **Objetivo:** Verificar se tem Premium pago e válido (não conta o teste grátis)
 
 #### `getPremiumStatus(): Promise<PremiumStatus>`
 - **Objetivo:** Obter status completo com detalhes
@@ -156,42 +201,33 @@ Sistema de verificação Premium com arquitetura **offline-first** que permite:
 
 ---
 
-### 4. **usePremiumGuard()** (Hook de Proteção)
+### 4. **requireEditAccess()** e **useAccess()** (Proteção por ação)
 
-**Retorno:**
+A proteção é feita **na ação**, não no ecrã inteiro: qualquer pessoa abre qualquer ecrã, e só as ações de
+criar/editar pedem acesso.
+
 ```typescript
-{
-  hasAccess: boolean;        // true = libera acesso
-  loading: boolean;          // true = verificando
-  status: 'pending' | 'approved' | 'rejected' | 'expired' | null;
-  showBlockModal: boolean;   // true = mostrar modal
-  closeModal: () => void;
-  retry: () => void;         // tentar novamente
-}
+import { requireEditAccess } from '@/utils/paywall';
+
+const handleAddProduct = async () => {
+  if (!(await requireEditAccess())) return; // mostra a folha "O teu teste grátis terminou"
+  // ... ação normal
+};
 ```
 
-**Uso:**
-```typescript
-const { hasAccess, loading, showBlockModal, closeModal, status } = usePremiumGuard();
-
-if (loading) return <LoadingSpinner />;
-if (!hasAccess) return <PremiumBlockModal visible={showBlockModal} onClose={closeModal} status={status} />;
-
-return <PremiumFeature />;
-```
+- `requireEditAccess()` (`utils/paywall.ts`) usa o acesso já calculado (instantâneo). Se estiver expirado, mostra
+  logo a folha e confirma no servidor em segundo plano; se a pessoa já tiver pago, a folha fecha-se sozinha.
+- `useAccess()` (`hooks/use-access.ts`) dá o acesso atual a um componente e atualiza-o quando muda.
 
 ---
 
-### 5. **PremiumBlockModal** (UI de Bloqueio)
+### 5. **PaywallHost** e **AccessBanner** (UI)
 
-**Estados:**
-
-| Status      | Ícone   | Cor      | Mensagem                                                      | Ação                       |
-|-------------|---------|----------|---------------------------------------------------------------|----------------------------|
-| `pending`   | ⏱️      | Laranja  | "Pagamento em análise. Aguarde 24-48h."                      | Ver Estado do Pagamento    |
-| `rejected`  | ❌      | Vermelho | "Pagamento recusado. Verifique os dados."                    | Tentar Novamente           |
-| `expired`   | ⚠️      | Laranja  | "Assinatura expirou. Renove para continuar."                 | Renovar Agora              |
-| `null`      | ⭐      | Dourado  | "Funcionalidade exclusiva Premium. Assine agora!"            | Ver Planos Premium         |
+- `components/PaywallHost.tsx`: folha inferior única, montada em `app/_layout.tsx`.
+  - Teste terminado: "O teu teste grátis terminou", com **Ativar Premium**, **Falar connosco** e **Agora não**.
+  - Pagamento pendente: "Pagamento em validação", com **Falar connosco**.
+- `components/AccessBanner.tsx`: cartão no Início com "Teste grátis: faltam X dias", "O teu teste grátis
+  terminou" ou "Pagamento em validação". Não aparece a quem é Premium. Toca para abrir o ecrã Premium.
 
 ---
 
@@ -269,45 +305,15 @@ Dispositivo A (antigo)              Dispositivo B (novo)
 
 ## 📱 Integração nas Features
 
-### Exemplo: CartScreen
+Ações protegidas com `requireEditAccess()`:
 
-**Antes (Sem Proteção):**
-```typescript
-export default function CartScreen() {
-  const [items, setItems] = useState([]);
-  // ... código normal
-}
-```
+| Ecrã               | Ações                                                                        |
+|--------------------|------------------------------------------------------------------------------|
+| `HomeScreen`       | Novo carrinho                                                                |
+| `CartScreen`       | Adicionar, editar e remover produto; adição rápida; preço inline; supermercado |
+| `AddProductScreen` | Guardar produto                                                              |
 
-**Depois (Com Proteção):**
-```typescript
-import { usePremiumGuard } from '@/hooks/usePremiumGuard';
-import { PremiumBlockModal } from '@/components/PremiumBlockModal';
-import { ActivityIndicator } from 'react-native';
-
-export default function CartScreen() {
-  const { hasAccess, loading, showBlockModal, closeModal, status } = usePremiumGuard();
-  const [items, setItems] = useState([]);
-
-  // 🛡️ Verificação de acesso
-  if (loading) {
-    return (
-      <View style={styles.centerContent}>
-        <ActivityIndicator size="large" color="#E65100" />
-        <Text>A verificar acesso...</Text>
-      </View>
-    );
-  }
-
-  if (!hasAccess) {
-    return <PremiumBlockModal visible={showBlockModal} onClose={closeModal} status={status} />;
-  }
-
-  // ... código normal protegido
-}
-```
-
-**3 linhas de código = proteção completa!**
+Não usar `Alert` nem bloquear o ecrã inteiro: a folha do `PaywallHost` explica o que se passa e o que fazer.
 
 ---
 
@@ -461,6 +467,7 @@ confere/
 │       ├── status: "pending" | "approved" | "rejected" | "expired"
 │       ├── expiresAt: number
 │       ├── paymentMethod: "multicaixa" | null
+│       ├── trialStartedAt: number (escrito uma vez pela app)
 │       ├── deviceInfo: {...}
 │       └── updatedAt: timestamp
 │
@@ -492,8 +499,9 @@ receipts/
 - [x] Instalar `expo-secure-store` e `expo-device`
 - [x] Criar `PremiumService` com offline-first
 - [x] Criar `UserService` com device ID
-- [x] Implementar `usePremiumGuard()` hook
-- [x] Criar `PremiumBlockModal` component
+- [x] Implementar `requireEditAccess()` e `useAccess()`
+- [x] Criar `PaywallHost` e `AccessBanner`
+- [x] Teste grátis de 7 dias
 - [x] Criar `TransferCodeScreen` para migração
 - [x] Adicionar botão "Sincronizar" em PremiumScreen
 - [x] Proteger CartScreen com PremiumGuard
@@ -516,9 +524,9 @@ receipts/
 
 ### Para Desenvolvedores
 
-1. **Sempre use usePremiumGuard() nas features pagas**
+1. **Proteja cada ação de criar/editar com `requireEditAccess()`**
    ```typescript
-   const { hasAccess, loading, showBlockModal, closeModal, status } = usePremiumGuard();
+   if (!(await requireEditAccess())) return;
    ```
 
 2. **Nunca confie apenas em verificação local**

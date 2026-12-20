@@ -13,7 +13,7 @@ import {
   AdminMessagesService,
   MessagesPage,
 } from '@/services/AdminMessagesService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,

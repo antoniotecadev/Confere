@@ -1,19 +1,45 @@
 /* Service worker do PWA Confere.
  *
- * Estratégias:
- *  - Páginas (navegação): rede primeiro; sem rede, usa a cópia em cache (ou a página inicial).
- *  - /_expo/static/*: ficheiros com hash no nome, nunca mudam → cache primeiro.
- *  - Restantes ficheiros do próprio site (imagens, sons, fontes): cache e atualiza em segundo plano.
- *  - Pedidos a outros domínios (Firebase, etc.) não passam pela cache.
+ * Na instalação guarda toda a app (lista injetada por scripts/sw-precache.js no build), por isso
+ * abre rápido e funciona offline logo depois de instalada.
  *
- * Ao mudar a estratégia de cache, incrementa CACHE_VERSION para limpar as caches antigas.
+ * Estratégias:
+ *  - Páginas (navegação): rede primeiro (para receber atualizações); sem rede, usa a cópia guardada.
+ *  - /_expo/static/*: ficheiros com hash no nome, nunca mudam → cache primeiro.
+ *  - Restantes ficheiros do site: cache primeiro e atualização em segundo plano.
+ *  - Pedidos a outros domínios (Firebase, etc.) não passam pela cache.
  */
-const CACHE_VERSION = 'v1';
-const CACHE = `confere-${CACHE_VERSION}`;
-const PRECACHE = ['/', '/manifest.json', '/icons/icon-192.png', '/icons/icon-512.png'];
+const BUILD_VERSION = '__BUILD_VERSION__';
+const CACHE = `confere-${BUILD_VERSION}`;
+const PRECACHE_URLS = /*__PRECACHE_URLS__*/ ['/', '/manifest.json'];
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Guarda um ficheiro, com novas tentativas (o alojamento pode responder 429 se pedirmos muito de uma vez). */
+async function precacheOne(cache, url) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const response = await fetch(new Request(url, { cache: 'reload' }));
+      if (response.ok) return cache.put(url, response);
+      if (response.status !== 429 && response.status < 500) return; // não existe: não vale a pena insistir
+    } catch {
+      // sem rede: tenta outra vez
+    }
+    await sleep(500 * 2 ** attempt);
+  }
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+  event.waitUntil(
+    caches.open(CACHE).then(async (cache) => {
+      // Poucos pedidos de cada vez; um ficheiro que falhe não impede os outros de ficarem guardados
+      const queue = [...PRECACHE_URLS];
+      const worker = async () => {
+        while (queue.length) await precacheOne(cache, queue.shift());
+      };
+      await Promise.all(Array.from({ length: 4 }, worker));
+    })
+  );
   self.skipWaiting();
 });
 
@@ -21,7 +47,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) =>
+        Promise.all(keys.filter((key) => key.startsWith('confere-') && key !== CACHE).map((key) => caches.delete(key)))
+      )
       .then(() => self.clients.claim())
   );
 });
@@ -33,7 +61,16 @@ async function networkFirst(request) {
     if (response.ok) cache.put(request, response.clone());
     return response;
   } catch {
-    return (await cache.match(request)) || (await cache.match('/')) || Response.error();
+    // Sem rede: a página pedida, se estiver guardada; senão a página inicial, que carrega a mesma app
+    // e o router mostra o ecrã certo a partir do URL
+    const url = new URL(request.url);
+    return (
+      (await cache.match(request, { ignoreSearch: true })) ||
+      (await cache.match(url.pathname.replace(/\/$/, '') || '/')) ||
+      (await cache.match('/')) ||
+      (await caches.match('/', { ignoreSearch: true })) ||
+      Response.error()
+    );
   }
 }
 

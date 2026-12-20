@@ -1,6 +1,6 @@
 import { FavoriteProduct, FavoritesService } from '@/services/FavoritesService';
 import { ShoppingListService } from '@/services/ShoppingListService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {

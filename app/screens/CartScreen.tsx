@@ -1,17 +1,13 @@
-import { PremiumBlockModal } from '@/components/PremiumBlockModal';
-import { extractPrice } from '@/components/ui/PriceVoiceInput';
-import { usePremiumGuard } from '@/hooks/usePremiumGuard';
+import { VoiceButton, VoiceStatus } from '@/components/ui/VoiceButton';
+import { requireEditAccess } from '@/utils/paywall';
+import { goBackOr, ROUTES } from '@/utils/routes';
 import { Cart, CartItem, CartsStorage } from '@/utils/carts-storage';
-import { parsePrice } from '@/utils/price';
+import { extractPrice, parsePrice, parseSpokenItem } from '@/utils/price';
 import { getSupermarketLogo, supermarkets } from '@/utils/supermarkets';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { File } from 'expo-file-system';
 import { Image } from 'expo-image';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import {
-  ExpoSpeechRecognitionModule,
-  useSpeechRecognitionEvent,
-} from 'expo-speech-recognition';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -29,21 +25,12 @@ import {
   View,
 } from 'react-native';
 
-import { useSpeechAvailable } from '@/hooks/use-speech-available';
+import { useVoiceInput } from '@/hooks/use-voice-input';
 
 export default function CartScreen() {
-  const speechAvailable = useSpeechAvailable();
   const router = useRouter();
   const params = useLocalSearchParams();
   const [cartId, setCartId] = useState<string | undefined>(params.id as string | undefined);
-
-  // 🛡️ Premium Guard - Bloqueia acesso se não for Premium
-  const { hasAccess, loading: premiumLoading, status, showBlockModal, closeModal: closePremiumModal, expiresAt } = usePremiumGuard();
-
-  const closeModal = () => {
-    closePremiumModal();
-    router.back(); // Volta para a tela anterior
-  };
 
   const [supermarket, setSupermarket] = useState('');
   const [items, setItems] = useState<CartItem[]>([]);
@@ -63,9 +50,6 @@ export default function CartScreen() {
   // Adição rápida inline
   const [newItemDraft, setNewItemDraft] = useState<{ name: string; price: string } | null>(null);
   const [draftFocusedField, setDraftFocusedField] = useState<'name' | 'price'>('name');
-  const [draftListening, setDraftListening] = useState(false);
-  // Preço inline mic
-  const [inlinePriceMic, setInlinePriceMic] = useState(false);
 
   // ── Animação scroll-aware do header e footer ──
   const HEADER_H = 94; // paddingTop:50 + paddingBottom:20 + row ~24
@@ -148,41 +132,24 @@ export default function CartScreen() {
     calculateTotal();
   }, [items]);
 
-  // Microfone único — escreve no campo em foco (igual ao AddProductScreen, sem guard)
-  useSpeechRecognitionEvent('result', (event) => {
-    const transcript = event.results?.[0]?.transcript ?? '';
-    if (!transcript) return;
-    if (inlinePriceMic) {
-      // Está a ouvir para o painel de preço inline de item existente
-      setInlinePrice(extractPrice(transcript));
-    } else {
-      // Está a ouvir para o rascunho rápido
-      setNewItemDraft(prev => {
-        if (!prev) return prev;
-        return draftFocusedField === 'name'
-          ? { ...prev, name: transcript }
-          : { ...prev, price: extractPrice(transcript) };
-      });
-    }
+  // Voz no rascunho rápido: no campo "nome" aceita a frase toda ("arroz dois mil"), no "preço" só o valor
+  const draftVoice = useVoiceInput((text) => {
+    setNewItemDraft(prev => {
+      if (!prev) return prev;
+      if (draftFocusedField === 'price') return { ...prev, price: extractPrice(text) || prev.price };
+      const spoken = parseSpokenItem(text);
+      return { name: spoken.name || prev.name, price: spoken.price || prev.price };
+    });
   });
-  useSpeechRecognitionEvent('end', () => { setDraftListening(false); setInlinePriceMic(false); });
-  useSpeechRecognitionEvent('error', () => { setDraftListening(false); setInlinePriceMic(false); });
+  // Voz no preço inline de um item existente
+  const inlinePriceVoice = useVoiceInput((text) => {
+    const price = extractPrice(text);
+    if (price) setInlinePrice(price);
+  });
 
-  // 🛡️ Verificação de acesso Premium - RENDERIZAÇÃO CONDICIONAL
-  if (premiumLoading) {
-    return (
-      <View style={[styles.container, styles.centerContent]}>
-        <ActivityIndicator size="large" color="#E65100" />
-        <Text style={styles.loadingText}>A verificar acesso...</Text>
-      </View>
-    );
-  }
-
-  if (hasAccess) {
-    return <PremiumBlockModal visible={showBlockModal} onClose={closeModal} status={status} expiresAt={expiresAt} />;
-  }
-
+  // Ver o carrinho é sempre livre; criar/editar exige Premium ou teste grátis ativo
   const handleAddProduct = async () => {
+    if (!(await requireEditAccess())) return;
     if (!cartId) {
       Alert.alert('Atenção', 'Por favor, informe o nome do supermercado primeiro.');
       setShowSupermarketModal(true);
@@ -197,7 +164,8 @@ export default function CartScreen() {
     } as any);
   };
 
-  const handleEditItem = (item: CartItem) => {
+  const handleEditItem = async (item: CartItem) => {
+    if (!(await requireEditAccess())) return;
     setEditingItem({ ...item });
     setEditModalVisible(true);
   };
@@ -246,7 +214,8 @@ export default function CartScreen() {
     setEditingItem(null);
   };
 
-  const handleRemoveItem = (itemId: string) => {
+  const handleRemoveItem = async (itemId: string) => {
+    if (!(await requireEditAccess())) return;
     Alert.alert('Remover produto', 'Tens certeza que desejas remover este produto?', [
       { text: 'Cancelar', style: 'cancel' },
       {
@@ -324,7 +293,8 @@ export default function CartScreen() {
     }
   };
 
-  const handleQuickAdd = () => {
+  const handleQuickAdd = async () => {
+    if (!(await requireEditAccess())) return;
     if (!cartId) {
       Alert.alert('Atenção', 'Por favor, informe o nome do supermercado primeiro.');
       setShowSupermarketModal(true);
@@ -333,30 +303,6 @@ export default function CartScreen() {
     setPricingItemId(null);
     setNewItemDraft({ name: '', price: '' });
     setDraftFocusedField('name');
-  };
-
-  const startDraftListening = async () => {
-    const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-    if (!granted) return;
-    setDraftListening(true);
-    ExpoSpeechRecognitionModule.start({ lang: 'pt-PT', interimResults: false, maxAlternatives: 1 });
-  };
-
-  const stopDraftListening = () => {
-    ExpoSpeechRecognitionModule.stop();
-    setDraftListening(false);
-  };
-
-  const startInlinePriceMic = async () => {
-    const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
-    if (!granted) return;
-    setInlinePriceMic(true);
-    ExpoSpeechRecognitionModule.start({ lang: 'pt-PT', interimResults: false, maxAlternatives: 1 });
-  };
-
-  const stopInlinePriceMic = () => {
-    ExpoSpeechRecognitionModule.stop();
-    setInlinePriceMic(false);
   };
 
   const handleConfirmNewItem = async () => {
@@ -414,22 +360,13 @@ export default function CartScreen() {
         returnKeyType="done"
         onSubmitEditing={handleConfirmNewItem}
       />
+      <VoiceStatus voice={draftVoice} />
       <View style={styles.draftActions}>
-        {speechAvailable && (
+        {draftVoice.available && (
           <>
-            <Pressable
-              style={[styles.draftMicBtn, draftListening && styles.draftMicBtnActive]}
-              onPressIn={startDraftListening}
-              onPressOut={stopDraftListening}
-            >
-              {draftListening
-                ? <ActivityIndicator color="#fff" size="small" />
-                : <Ionicons name="mic" size={20} color="#fff" />}
-            </Pressable>
+            <VoiceButton voice={draftVoice} label={draftFocusedField === 'name' ? 'nome e preço' : 'preço'} size={44} />
             <Text style={styles.draftMicHint}>
-              {draftListening
-                ? `A ouvir ${draftFocusedField === 'name' ? 'nome' : 'preço'}...`
-                : `Mic → ${draftFocusedField === 'name' ? 'nome' : 'preço'}`}
+              {draftFocusedField === 'name' ? 'Diz o nome e o preço' : 'Diz o preço'}
             </Text>
           </>
         )}
@@ -463,7 +400,11 @@ export default function CartScreen() {
             <Text style={styles.productName}>{item.name}</Text>
             {hasNoPrice ? (
               <Pressable
-                onPress={() => { setPricingItemId(item.id); setInlinePrice(''); }}
+                onPress={async () => {
+                  if (!(await requireEditAccess())) return;
+                  setPricingItemId(item.id);
+                  setInlinePrice('');
+                }}
                 hitSlop={8}
               >
                 <View style={styles.noPriceBadge}>
@@ -508,17 +449,7 @@ export default function CartScreen() {
                 autoFocus
                 onSubmitEditing={handleConfirmInlinePrice}
               />
-              {speechAvailable && (
-                <Pressable
-                  style={[styles.draftMicBtn, inlinePriceMic && styles.draftMicBtnActive]}
-                  onPressIn={startInlinePriceMic}
-                  onPressOut={stopInlinePriceMic}
-                >
-                  {inlinePriceMic
-                    ? <ActivityIndicator color="#fff" size="small" />
-                    : <Ionicons name="mic" size={18} color="#fff" />}
-                </Pressable>
-              )}
+              <VoiceButton voice={inlinePriceVoice} label="preço" size={44} />
               <Pressable style={styles.inlineConfirmBtn} onPress={handleConfirmInlinePrice}>
                 <Ionicons name="checkmark" size={22} color="#FFFFFF" />
               </Pressable>
@@ -529,6 +460,7 @@ export default function CartScreen() {
                 <Ionicons name="close" size={20} color="#888" />
               </Pressable>
             </View>
+            <VoiceStatus voice={inlinePriceVoice} />
 
             {/* Chips de preços rápidos */}
             <ScrollView
@@ -565,7 +497,7 @@ export default function CartScreen() {
     <View style={styles.container}>
       {/* Floating Header */}
       <Animated.View style={[styles.header, { transform: [{ translateY: headerAnim }] }]}>
-        <Pressable onPress={() => router.back()} style={styles.backButton}>
+        <Pressable onPress={() => goBackOr(ROUTES.home)} style={styles.backButton}>
           <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
         </Pressable>
         <Text style={styles.headerTitle}>{supermarket || 'Novo Carrinho'}</Text>
@@ -754,7 +686,7 @@ export default function CartScreen() {
                   style={[styles.modalButton, styles.modalCancelButton]}
                   onPress={() => {
                     setShowSupermarketModal(false);
-                    router.replace('/screens/HomeScreen');
+                    goBackOr(ROUTES.home);
                   }}>
                   <Text style={styles.modalCancelButtonText}>Cancelar</Text>
                 </Pressable>
@@ -762,9 +694,10 @@ export default function CartScreen() {
                   style={styles.modalButton}
                   onPress={async () => {
                     if (!supermarket.trim()) {
-                      Alert.alert('Atenção', 'Por favor, informe o nome do supermercado.');
+                      Alert.alert('Atenção', 'Escreve ou escolhe o nome do supermercado.');
                       return;
                     }
+                    if (!(await requireEditAccess())) return;
 
                     // Criar e salvar o carrinho pela ÚNICA vez aqui
                     const newCartId = Date.now().toString();
@@ -780,6 +713,8 @@ export default function CartScreen() {
                     try {
                       await CartsStorage.saveCart(newCart);
                       setCartId(newCartId);
+                      // Guarda o id no endereço: recarregar a página (PWA) volta a este carrinho
+                      router.setParams({ id: newCartId });
                       setShowSupermarketModal(false);
                     } catch (error) {
                       console.error('Erro ao criar carrinho:', error);

@@ -1,13 +1,36 @@
 import { database } from '@/config/firebaseConfig';
-import NetInfo from '@react-native-community/netinfo';
+import { isOnline, withTimeout } from '@/services/network';
 import * as SecureStore from '@/services/secure-storage';
 import { get, push, ref, serverTimestamp, set, update } from 'firebase/database';
-import { Alert } from 'react-native';
 import { getExpoPushToken } from './NotificationService';
 import { UserService } from './UserService';
 
 const PREMIUM_STATUS_KEY = 'confere_premium_status';
 const LAST_SYNC_KEY = 'confere_premium_last_sync';
+const TRIAL_START_KEY = 'confere_trial_started_at';
+
+/** Duração do teste grátis (acesso total) a contar da primeira abertura da app. */
+export const TRIAL_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIREBASE_TIMEOUT_MS = 8000;
+
+/**
+ * - `premium`: pagamento aprovado e dentro da validade.
+ * - `trial`: dentro dos 7 dias de teste grátis.
+ * - `expired`: sem Premium e com o teste terminado: pode ver tudo, mas não criar/editar carrinhos.
+ */
+export type AccessState = 'premium' | 'trial' | 'expired';
+
+export interface Access {
+  state: AccessState;
+  /** Pode criar e editar carrinhos. */
+  canEdit: boolean;
+  trialEndsAt: number;
+  trialDaysLeft: number;
+  premiumExpiresAt: number | null;
+  /** Estado do último pagamento (ex.: `pending` enquanto o comprovativo é validado). */
+  paymentStatus: PremiumStatus['status'];
+}
 
 export interface PremiumStatus {
   isPremium: boolean;
@@ -27,54 +50,118 @@ export interface PaymentRequest {
 }
 
 class PremiumServiceClass {
+  private access: Access | null = null;
+  private listeners = new Set<() => void>();
+  private refreshing: Promise<Access> | null = null;
+
+  // ── Acesso (Premium + teste grátis) ──────────────────────────────────────
+
+  /** Último acesso calculado (pode ser null antes do primeiro cálculo). */
+  peekAccess(): Access | null {
+    return this.access;
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private setAccess(access: Access) {
+    this.access = access;
+    this.listeners.forEach((listener) => listener());
+  }
+
   /**
-   * 🔥 VERIFICAÇÃO LOCAL PRIMEIRO (offline-first)
-   * Verifica se o usuário é Premium sem Firebase
+   * Calcula o acesso. Primeiro com os dados locais (instantâneo, funciona offline);
+   * com `refresh`, confirma no Firebase com limite de tempo. Nunca mostra alertas nem bloqueia por falta de rede.
    */
-  async isPremium(): Promise<boolean> {
-    try {
-      // 1. Tentar cache local (rápido, funciona offline)
-      const localStatus = await this.getLocalStatus();
+  async getAccess({ refresh = true }: { refresh?: boolean } = {}): Promise<Access> {
+    const trialStart = await this.getLocalTrialStart();
+    const local = this.computeAccess(await this.getLocalStatus(), trialStart);
+    this.setAccess(local);
+    if (!refresh) return local;
 
-      if (localStatus) {
-        const now = Date.now();
-
-        // Verificar se não expirou
-        if (localStatus.expiresAt && localStatus.expiresAt < now) {
-          // Expirado localmente, verificar conexão antes de tentar Firebase
-          const networkState = await NetInfo.fetch();
-          if (!networkState.isConnected || !networkState.isInternetReachable) {
-            Alert.alert('Sem Conexão', 'Não é possível verificar a expiração do Premium sem internet. Tente novamente quando estiver online.');
-            console.log('[Premium] Sem conexão - não pode verificar expiração no Firebase');
-            return false; // Sem internet, não pode renovar
-          }
-          // Tem internet, tentar Firebase
-          return await this.checkAndUpdateFromFirebase();
-        }
-
-        // Status local válido
-        if (localStatus.status === 'approved' && localStatus.isPremium) {
-          return true;
-        }
-      }
-
-      // 2. Se não tem local ou está pendente/rejeitado, verificar conexão
-      const networkState = await NetInfo.fetch();
-      if (!networkState.isConnected || !networkState.isInternetReachable) {
-        Alert.alert('Sem Conexão', 'Não é possível verificar o status Premium sem internet. Tente novamente quando estiver online.');
-        console.log('[Premium] Sem conexão - não pode verificar status no Firebase');
-        return false; // Sem internet, não pode verificar
-      }
-
-      // Tem internet, tentar Firebase
-      return await this.checkAndUpdateFromFirebase();
-    } catch (error) {
-      console.error('Erro ao verificar Premium:', error);
-
-      // Fallback: usar status local mesmo que desatualizado
-      const localStatus = await this.getLocalStatus();
-      return localStatus?.isPremium || false;
+    if (!this.refreshing) {
+      this.refreshing = this.refreshFromServer(trialStart).finally(() => {
+        this.refreshing = null;
+      });
     }
+    return this.refreshing;
+  }
+
+  private async refreshFromServer(localTrialStart: number): Promise<Access> {
+    let status = await this.getLocalStatus();
+    let trialStart = localTrialStart;
+
+    if (await isOnline()) {
+      try {
+        status = await withTimeout(this.getPremiumStatusFromFirebase(), FIREBASE_TIMEOUT_MS, 'estado Premium');
+        await this.saveLocalStatus(status);
+      } catch (error) {
+        console.warn('[Premium] Não foi possível confirmar no servidor; a usar dados locais.', error);
+      }
+      try {
+        trialStart = await withTimeout(this.syncTrialStart(localTrialStart), FIREBASE_TIMEOUT_MS, 'teste grátis');
+      } catch (error) {
+        console.warn('[Premium] Não foi possível sincronizar o teste grátis.', error);
+      }
+    }
+
+    const access = this.computeAccess(status, trialStart);
+    this.setAccess(access);
+    return access;
+  }
+
+  private computeAccess(status: PremiumStatus | null, trialStart: number): Access {
+    const now = Date.now();
+    const trialEndsAt = trialStart + TRIAL_DAYS * DAY_MS;
+    const trialDaysLeft = Math.max(0, Math.ceil((trialEndsAt - now) / DAY_MS));
+    const premiumValid =
+      status?.status === 'approved' && status.isPremium && (!status.expiresAt || status.expiresAt > now);
+
+    const state: AccessState = premiumValid ? 'premium' : now < trialEndsAt ? 'trial' : 'expired';
+    return {
+      state,
+      canEdit: state !== 'expired',
+      trialEndsAt,
+      trialDaysLeft,
+      premiumExpiresAt: status?.expiresAt ?? null,
+      paymentStatus: status?.status ?? null,
+    };
+  }
+
+  /** Data de início do teste guardada no dispositivo (criada na primeira chamada). */
+  private async getLocalTrialStart(): Promise<number> {
+    const stored = Number(await SecureStore.getItemAsync(TRIAL_START_KEY));
+    if (stored > 0) return stored;
+    const now = Date.now();
+    await SecureStore.setItemAsync(TRIAL_START_KEY, String(now));
+    return now;
+  }
+
+  /**
+   * Junta a data local com a do servidor e fica com a mais antiga, para o teste não recomeçar
+   * ao reinstalar a app. (Na web, se o browser apagar os dados, o identificador muda e o teste recomeça.)
+   */
+  private async syncTrialStart(localStart: number): Promise<number> {
+    const userId = await UserService.getUserId();
+    const trialRef = ref(database, `users/${userId}/trialStartedAt`);
+    const snapshot = await get(trialRef);
+    const remote = Number(snapshot.val());
+
+    if (remote > 0 && remote < localStart) {
+      await SecureStore.setItemAsync(TRIAL_START_KEY, String(remote));
+      return remote;
+    }
+    if (!(remote > 0)) await set(trialRef, localStart);
+    return localStart;
+  }
+
+  /** Compatibilidade: é Premium pago e válido? */
+  async isPremium(): Promise<boolean> {
+    return (await this.getAccess()).state === 'premium';
   }
 
   /**
@@ -175,16 +262,13 @@ class PremiumServiceClass {
    * 📊 Obtém status Premium completo (com informações de sincronização)
    * Usado na tela PremiumScreen
    */
-  async getPremiumStatus({ isOnline = false }: { isOnline: boolean | null }): Promise<PremiumStatus> {
+  async getPremiumStatus(): Promise<PremiumStatus> {
     try {
-      if (isOnline) {
-        // Tentar Firebase primeiro (tela premium tem internet geralmente)
-        const status = await this.getPremiumStatusFromFirebase();
-        await this.saveLocalStatus(status);
-        return status;
-      }
-      throw new Error('Offline - não pode acessar Firebase');
-    } catch (error) {
+      if (!(await isOnline())) throw new Error('Offline');
+      const status = await withTimeout(this.getPremiumStatusFromFirebase(), FIREBASE_TIMEOUT_MS, 'estado Premium');
+      await this.saveLocalStatus(status);
+      return status;
+    } catch {
       console.log('[PremiumService] Offline - usando apenas cache local');
       // Fallback para status local
       const localStatus = await this.getLocalStatus();
@@ -202,8 +286,9 @@ class PremiumServiceClass {
    * 🔄 Força sincronização com Firebase (botão manual)
    */
   async syncStatus(): Promise<PremiumStatus> {
-    const status = await this.getPremiumStatusFromFirebase();
+    const status = await withTimeout(this.getPremiumStatusFromFirebase(), FIREBASE_TIMEOUT_MS, 'estado Premium');
     await this.saveLocalStatus(status);
+    void this.getAccess({ refresh: false });
     return status;
   }
 
@@ -252,7 +337,7 @@ class PremiumServiceClass {
       if (hasPending) {
         return {
           success: false,
-          message: 'Você já tem um pagamento pendente. Aguarde a validação antes de enviar outro.'
+          message: 'Já tens um pagamento à espera de validação. Aguarda a resposta antes de enviar outro.'
         };
       }
 
@@ -302,7 +387,7 @@ class PremiumServiceClass {
       console.error('Erro ao enviar pagamento:', error);
       return {
         success: false,
-        message: 'Erro ao enviar pagamento. Verifique sua conexão.'
+        message: 'Não foi possível enviar o pagamento. Verifica a ligação à internet.'
       };
     }
   }

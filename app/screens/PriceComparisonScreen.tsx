@@ -1,5 +1,5 @@
 import { PriceComparisonService, ProductPrice } from '@/services/PriceComparisonService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import React, { useCallback, useState } from 'react';
 import {

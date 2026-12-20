@@ -8,7 +8,7 @@
 import { AdminMessagesService } from '@/services/AdminMessagesService';
 import { AdminPaymentsService } from '@/services/AdminPaymentsService';
 import { AuditLogService } from '@/services/AuditLogService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import React, { useEffect, useRef, useState } from 'react';
 import {

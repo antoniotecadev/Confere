@@ -1,12 +1,14 @@
+import { AccessBanner } from "@/components/AccessBanner";
 import { BudgetService } from "@/services/BudgetService";
 import { Cart, CartsStorage } from "@/utils/carts-storage";
 import { ComparisonsStorage } from "@/utils/comparisons-storage";
 import { getFeatureInfo } from "@/utils/features-info";
 import { getSupermarketLogo } from "@/utils/supermarkets";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from '@expo/vector-icons/Ionicons';
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
+import { requireEditAccess } from "@/utils/paywall";
 import React, { useCallback, useRef, useState } from "react";
 import {
   Alert,
@@ -79,7 +81,8 @@ export default function HomeScreen() {
     setRefreshing(false);
   }, []);
 
-  const handleCreateNewCart = () => {
+  const handleCreateNewCart = async () => {
+    if (!(await requireEditAccess())) return;
     router.push("/screens/CartScreen");
   };
 
@@ -242,6 +245,7 @@ export default function HomeScreen() {
           carts.length === 0 && styles.listContentEmpty,
         ]}
         ListEmptyComponent={renderEmptyState}
+        ListHeaderComponent={<AccessBanner style={{ marginBottom: 12 }} />}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }

@@ -7,7 +7,7 @@
  */
 
 import { AdminAuthService } from '@/services/AdminAuthService';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { User } from 'firebase/auth';
 import React, { createContext, useCallback, useContext, useState } from 'react';
