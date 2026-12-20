@@ -5,7 +5,6 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import 'react-native-reanimated';
 
-import { CartProvider } from '@/app/store/CartContext';
 import { WebAlertHost } from '@/components/web-alert-host';
 import { AudioFeedbackProvider } from '@/context/AudioFeedbackProvider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -26,7 +25,6 @@ export default function RootLayout() {
 
   return (
     <AudioFeedbackProvider>
-      <CartProvider>
         <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -46,7 +44,6 @@ export default function RootLayout() {
           <StatusBar style="auto" />
           {Platform.OS === 'web' && <WebAlertHost />}
         </ThemeProvider>
-      </CartProvider>
     </AudioFeedbackProvider>
   );
 }
