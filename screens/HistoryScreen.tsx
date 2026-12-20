@@ -28,7 +28,7 @@ import { showToast } from '@/utils/toast';
 
 type FilterType = 'all' | 'correct' | 'errors';
 
-// Cobrado a menos conta como "correto": o cliente não perdeu dinheiro
+// Cobrado a menos conta como "correcto": o cliente não perdeu dinheiro
 const isCorrect = (comparison: Comparison) => comparison.matches || comparison.difference < 0;
 const isError = (comparison: Comparison) => !comparison.matches && comparison.difference > 0;
 
@@ -75,7 +75,7 @@ export default function HistoryScreen() {
   const all = comparisons ?? [];
   const filterOptions = [
     { value: 'all', label: `Todos (${all.length})` },
-    { value: 'correct', label: `Corretos (${all.filter(isCorrect).length})` },
+    { value: 'correct', label: `Correctos (${all.filter(isCorrect).length})` },
     { value: 'errors', label: `Erros (${all.filter(isError).length})` },
   ] as const;
 

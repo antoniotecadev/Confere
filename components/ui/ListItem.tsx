@@ -19,7 +19,7 @@ interface ListItemProps {
   chevron?: boolean;
   onPress?: () => void;
   onLongPress?: () => void;
-  /** Ação perigosa (ex.: "Apagar dados"): texto e ícone a vermelho. */
+  /** Acção perigosa (ex.: "Apagar dados"): texto e ícone a vermelho. */
   destructive?: boolean;
   /** Linha divisória por baixo (desligar na última linha do grupo). */
   divider?: boolean;

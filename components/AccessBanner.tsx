@@ -25,20 +25,20 @@ export function AccessBanner({ style }: { style?: StyleProp<ViewStyle> }) {
     ? {
         icon: 'time-outline' as const,
         title: 'Pagamento em validação',
-        body: 'Avisamos-te assim que o Premium estiver ativo.',
+        body: 'Avisamos-te assim que o Premium estiver activo.',
         tone: 'info' as const,
       }
     : expired
       ? {
           icon: 'lock-closed-outline' as const,
           title: 'O teu teste grátis terminou',
-          body: 'Ativa o Premium para criar carrinhos e adicionar produtos.',
+          body: 'Activa o Premium para criar carrinhos e adicionar produtos.',
           tone: 'warning' as const,
         }
       : {
           icon: 'gift-outline' as const,
           title: days <= 1 ? 'Último dia de teste grátis' : `Teste grátis: faltam ${days} dias`,
-          body: 'Tens acesso a tudo. Depois, ativa o Premium para continuar a criar carrinhos.',
+          body: 'Tens acesso a tudo. Depois, activa o Premium para continuar a criar carrinhos.',
           tone: days <= 2 ? ('warning' as const) : ('info' as const),
         };
 

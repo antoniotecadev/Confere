@@ -95,7 +95,7 @@ export default function Root({ children }: PropsWithChildren) {
         ))}
         <link rel="preload" as="image" href="/splash/logo.png" />
 
-        {/* Desativa o scroll do body para o comportamento ficar igual ao nativo */}
+        {/* Desactiva o scroll do body para o comportamento ficar igual ao nativo */}
         <ScrollViewStyleReset />
         <style dangerouslySetInnerHTML={{ __html: bootSplashCss }} />
 

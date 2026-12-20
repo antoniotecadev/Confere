@@ -132,8 +132,8 @@ export default function ComparisonScreen() {
     if (permission.status !== 'granted') {
       showToast(
         source === 'camera'
-          ? 'Sem permissão para usar a câmara. Ativa-a nas definições.'
-          : 'Sem permissão para ver as fotos. Ativa-a nas definições.',
+          ? 'Sem permissão para usar a câmara. Activa-a nas definições.'
+          : 'Sem permissão para ver as fotos. Activa-a nas definições.',
         { tone: 'danger' },
       );
       return;

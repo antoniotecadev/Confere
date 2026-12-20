@@ -90,7 +90,7 @@ export const PriceComparisonService = {
           );
 
           if (existingPriceIndex >= 0) {
-            // Se o preço atual for mais recente, atualiza
+            // Se o preço actual for mais recente, actualiza
             const existingPrice = productData.prices[existingPriceIndex];
             if (new Date(cart.date) > new Date(existingPrice.date)) {
               productData.prices[existingPriceIndex] = {
@@ -110,7 +110,7 @@ export const PriceComparisonService = {
             });
           }
 
-          // Atualizar menor e maior preço
+          // Actualizar menor e maior preço
           if (item.price < productData.lowestPrice) {
             productData.lowestPrice = item.price;
             productData.bestSupermarket = cart.supermarket;

@@ -3,7 +3,7 @@
  *
  * - Lista em tempo real via Firebase (1.ª página) + "Carregar mais"
  * - Filtros: Pendentes / Todos / Aprovados / Rejeitados
- * - Aprovar (com confirmação) → ativa o Premium
+ * - Aprovar (com confirmação) → activa o Premium
  * - Rejeitar com motivo obrigatório
  * - Comprovativo em ecrã completo
  */
@@ -108,7 +108,7 @@ export default function AdminPaymentsScreen() {
 
     unsubscribeRef.current = AdminPaymentsService.subscribeToFirstPage((page: PaymentsPage) => {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
-      // Atualiza só a 1.ª página (em tempo real); mantém os mais antigos carregados com "Carregar mais"
+      // Actualiza só a 1.ª página (em tempo real); mantém os mais antigos carregados com "Carregar mais"
       setAllPayments((prev) => {
         const freshIds = new Set(page.payments.map((p) => p.id));
         const kept = prev.filter(
@@ -173,7 +173,7 @@ export default function AdminPaymentsScreen() {
     setIsProcessingId(null);
 
     if (result.success) {
-      showToast('Pagamento aprovado. Premium ativado.', { tone: 'success' });
+      showToast('Pagamento aprovado. Premium activado.', { tone: 'success' });
     } else {
       showToast(result.message ?? 'Não foi possível aprovar.', { tone: 'danger' });
     }
@@ -183,7 +183,7 @@ export default function AdminPaymentsScreen() {
     const duration = AdminPaymentsService.formatDuration(payment.durationDays);
     Alert.alert(
       'Aprovar pagamento?',
-      `Utilizador: ...${payment.userId.slice(-8)}\nPlano: ${duration}\nValor: ${formatKz(payment.amount)}\n\nO Premium fica ativo já.`,
+      `Utilizador: ...${payment.userId.slice(-8)}\nPlano: ${duration}\nValor: ${formatKz(payment.amount)}\n\nO Premium fica activo já.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Aprovar', style: 'default', onPress: () => processApprove(payment) },
@@ -460,7 +460,7 @@ export default function AdminPaymentsScreen() {
       >
         <TextField
           label="Motivo da rejeição"
-          placeholder="Ex.: comprovativo ilegível, valor incorreto..."
+          placeholder="Ex.: comprovativo ilegível, valor incorrecto..."
           value={rejectReason}
           onChangeText={(value) => {
             setRejectReason(value);

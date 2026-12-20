@@ -12,13 +12,13 @@ interface AppHeaderProps {
   title: string;
   subtitle?: string;
   /**
-   * Botão voltar: `true` volta ao ecrã anterior (ou ao Início se a página foi aberta diretamente),
+   * Botão voltar: `true` volta ao ecrã anterior (ou ao Início se a página foi aberta directamente),
    * uma função faz outra coisa (ex.: pedir confirmação antes de sair).
    */
   back?: boolean | (() => void);
   /** Para onde vai o "voltar" quando não há ecrã anterior. */
   backFallback?: Href;
-  /** Ações à direita (normalmente 1 ou 2 <IconButton />). */
+  /** Acções à direita (normalmente 1 ou 2 <IconButton />). */
   actions?: ReactNode;
   /** Título grande por baixo da barra (ecrãs principais). Com `false`, título centrado e compacto. */
   large?: boolean;

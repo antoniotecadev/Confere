@@ -17,6 +17,12 @@ export interface FavoriteProduct {
   isMarkedFavorite: boolean; // Marcado manualmente pelo usuário
 }
 
+/** Nome para mostrar: como foi escrito, com a primeira letra maiúscula. */
+const displayName = (name: string) => {
+  const trimmed = name.trim();
+  return trimmed.charAt(0).toLocaleUpperCase('pt') + trimmed.slice(1);
+};
+
 class FavoritesServiceClass {
   /**
    * Detecta produtos frequentes automaticamente
@@ -34,7 +40,9 @@ class FavoritesServiceClass {
         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
         .slice(0, 10);
 
+      // Chave normalizada para agrupar ("Açúcar" = "acucar"); o nome mostrado é o escrito mais recentemente
       const productMap = new Map<string, {
+        displayName: string;
         frequency: number;
         prices: Array<{ date: string; price: number; supermarket: string }>;
       }>();
@@ -48,8 +56,13 @@ class FavoritesServiceClass {
           
           // Contar apenas 1x por carrinho (mesmo se comprou 3 unidades)
           if (!productsSeen.has(normalizedName)) {
-            const current = productMap.get(normalizedName) || { frequency: 0, prices: [] };
+            const current = productMap.get(normalizedName) || {
+              displayName: displayName(item.name),
+              frequency: 0,
+              prices: [],
+            };
             productMap.set(normalizedName, {
+              displayName: current.displayName,
               frequency: current.frequency + 1,
               prices: [
                 ...current.prices,
@@ -65,8 +78,8 @@ class FavoritesServiceClass {
       const frequentProducts: FavoriteProduct[] = [];
       const manualFavorites = await this.getManualFavorites();
 
-      for (const [name, data] of productMap.entries()) {
-        if (data.frequency >= minFrequency || manualFavorites.includes(name)) {
+      for (const [key, data] of productMap.entries()) {
+        if (data.frequency >= minFrequency || manualFavorites.includes(key)) {
           const prices = data.prices.map(p => p.price);
           const averagePrice = prices.reduce((a, b) => a + b, 0) / prices.length;
           const lowestPrice = Math.min(...prices);
@@ -80,7 +93,7 @@ class FavoritesServiceClass {
           const latest = sortedPrices[0];
 
           frequentProducts.push({
-            name,
+            name: data.displayName,
             frequency: data.frequency,
             totalPurchases: recentCarts.length,
             frequencyPercentage: Math.round((data.frequency / recentCarts.length) * 100),
@@ -90,7 +103,7 @@ class FavoritesServiceClass {
             lastPrice: latest.price,
             lastPurchaseDate: latest.date,
             priceHistory: sortedPrices,
-            isMarkedFavorite: manualFavorites.includes(name),
+            isMarkedFavorite: manualFavorites.includes(key),
           });
         }
       }

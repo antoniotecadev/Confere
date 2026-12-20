@@ -91,8 +91,8 @@ export default function AdminLoginScreen() {
       const remaining = info.maxAttempts - info.failedAttempts;
       setPasswordError(
         remaining > 0
-          ? `Email ou palavra-passe incorretos. ${remaining === 1 ? 'Resta' : 'Restam'} ${plural(remaining, 'tentativa')} antes do bloqueio.`
-          : 'Email ou palavra-passe incorretos.'
+          ? `Email ou palavra-passe incorrectos. ${remaining === 1 ? 'Resta' : 'Restam'} ${plural(remaining, 'tentativa')} antes do bloqueio.`
+          : 'Email ou palavra-passe incorrectos.'
       );
       return;
     }

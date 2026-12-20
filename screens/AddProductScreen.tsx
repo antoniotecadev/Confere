@@ -227,7 +227,7 @@ export default function AddProductScreen() {
     setPhotoSheet(false);
     const { status } = await ImagePicker.requestCameraPermissionsAsync();
     if (status !== 'granted') {
-      showToast('Sem permissão para usar a câmara. Ativa-a nas definições.', { tone: 'danger' });
+      showToast('Sem permissão para usar a câmara. Activa-a nas definições.', { tone: 'danger' });
       return;
     }
     try {
@@ -248,7 +248,7 @@ export default function AddProductScreen() {
     setPhotoSheet(false);
     const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (status !== 'granted') {
-      showToast('Sem permissão para ver as fotos. Ativa-a nas definições.', { tone: 'danger' });
+      showToast('Sem permissão para ver as fotos. Activa-a nas definições.', { tone: 'danger' });
       return;
     }
     try {
@@ -273,7 +273,7 @@ export default function AddProductScreen() {
     }
     const granted = cameraPermission?.granted || (await requestCameraPermission()).granted;
     if (!granted) {
-      showToast('Sem permissão para usar a câmara. Ativa-a nas definições.', { tone: 'danger' });
+      showToast('Sem permissão para usar a câmara. Activa-a nas definições.', { tone: 'danger' });
       return;
     }
     setCameraOpen(true);

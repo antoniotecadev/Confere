@@ -14,7 +14,7 @@ const ICONS: Record<Toast['tone'], 'information-circle' | 'checkmark-circle' | '
 };
 
 /**
- * Mostra o toast atual no topo do ecrã (por baixo da barra de estado), longe da barra de separadores
+ * Mostra o toast actual no topo do ecrã (por baixo da barra de estado), longe da barra de separadores
  * e dos botões fixos no fundo. Montado uma vez em app/_layout.tsx.
  */
 export function ToastHost() {

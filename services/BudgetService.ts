@@ -1,4 +1,5 @@
 import { CartsStorage } from '@/utils/carts-storage';
+import { formatKz } from '@/utils/price';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const BUDGET_STORAGE_KEY = '@confere_monthly_budget';
@@ -40,7 +41,7 @@ class BudgetServiceClass {
   }
 
   /**
-   * Obter orçamento mensal atual
+   * Obter orçamento mensal actual
    */
   async getMonthlyBudget(): Promise<MonthlyBudget | null> {
     try {
@@ -64,7 +65,7 @@ class BudgetServiceClass {
   }
 
   /**
-   * Calcular total gasto no mês atual
+   * Calcular total gasto no mês actual
    */
   async getMonthlySpending(): Promise<number> {
     try {
@@ -78,7 +79,7 @@ class BudgetServiceClass {
       for (const cart of carts) {
         const cartDate = new Date(cart.date);
         
-        // Apenas carrinhos do mês atual
+        // Apenas carrinhos do mês actual
         if (cartDate.getFullYear() === currentYear && cartDate.getMonth() === currentMonth) {
           total += cart.total;
         }
@@ -136,7 +137,7 @@ class BudgetServiceClass {
       return {
         show: true,
         level: 'critical',
-        message: `⛔ Você ultrapassou seu orçamento mensal em ${Math.abs(stats.remaining).toLocaleString('pt-AO')} Kz!`,
+        message: `Passaste o orçamento do mês em ${formatKz(Math.abs(stats.remaining))}.`,
       };
     }
 
@@ -144,7 +145,7 @@ class BudgetServiceClass {
       return {
         show: true,
         level: 'danger',
-        message: `🚨 Atenção! Você já gastou ${stats.percentage}% do orçamento. Restam apenas ${stats.remaining.toLocaleString('pt-AO')} Kz.`,
+        message: `Já gastaste ${stats.percentage}% do orçamento. Restam ${formatKz(stats.remaining)}.`,
       };
     }
 
@@ -152,7 +153,7 @@ class BudgetServiceClass {
       return {
         show: true,
         level: 'warning',
-        message: `⚠️ Cuidado! Você já gastou ${stats.percentage}% do orçamento mensal.`,
+        message: `Já gastaste ${stats.percentage}% do orçamento do mês.`,
       };
     }
 
@@ -161,7 +162,7 @@ class BudgetServiceClass {
       return {
         show: true,
         level: 'warning',
-        message: `⏰ Faltam ${stats.daysRemaining} dias e você tem ${stats.remaining.toLocaleString('pt-AO')} Kz restantes.`,
+        message: `Faltam ${stats.daysRemaining} dias e restam-te ${formatKz(stats.remaining)}.`,
       };
     }
 

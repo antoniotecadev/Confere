@@ -1,6 +1,6 @@
 import { router, type Href } from 'expo-router';
 
-/** Endereços dos ecrãs num só sítio (em português, funcionam ao recarregar e em links diretos). */
+/** Endereços dos ecrãs num só sítio (em português, funcionam ao recarregar e em links directos). */
 export const ROUTES = {
   // Separadores (barra inferior)
   home: '/',

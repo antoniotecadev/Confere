@@ -131,7 +131,7 @@ export default function SettingsScreen() {
 
   const premiumSubtitle =
     access?.state === 'premium'
-      ? 'Ativo'
+      ? 'Activo'
       : access?.paymentStatus === 'pending'
         ? 'Pagamento em validação'
         : 'Ver planos e pagamento';

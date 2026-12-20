@@ -202,9 +202,9 @@ export default function PremiumScreen() {
     try {
       const status = await PremiumService.syncStatus();
       setPremium({ ...status, lastSync: status.lastSync || Date.now() });
-      showToast('Estado atualizado', { tone: 'success' });
+      showToast('Estado actualizado', { tone: 'success' });
     } catch {
-      showToast('Não foi possível atualizar. Confirma a ligação à internet e tenta outra vez.', { tone: 'danger' });
+      showToast('Não foi possível actualizar. Confirma a ligação à internet e tenta outra vez.', { tone: 'danger' });
     } finally {
       setIsSyncing(false);
     }
@@ -364,9 +364,9 @@ export default function PremiumScreen() {
         </View>
         <Text style={styles.statusBody}>{status.body}</Text>
         {premium.lastSync > 0 ? (
-          <Text style={styles.caption}>Estado atualizado {formatLastSync(premium.lastSync)}</Text>
+          <Text style={styles.caption}>Estado actualizado {formatLastSync(premium.lastSync)}</Text>
         ) : null}
-        <Button title="Atualizar estado" variant="secondary" icon="refresh" loading={isSyncing} onPress={handleSyncStatus} />
+        <Button title="Actualizar estado" variant="secondary" icon="refresh" loading={isSyncing} onPress={handleSyncStatus} />
       </Card>
 
       {!isPremium ? (
@@ -466,7 +466,7 @@ export default function PremiumScreen() {
             <View style={styles.note}>
               <Ionicons name="time-outline" size={18} color={theme.colors.textMuted} />
               <Text style={styles.noteText}>
-                Validamos os pagamentos em até 24 horas. Recebes uma notificação quando o Premium ficar ativo.
+                Validamos os pagamentos em até 24 horas. Recebes uma notificação quando o Premium ficar activo.
               </Text>
             </View>
           </Card>
@@ -495,9 +495,9 @@ function describeStatus(
     return {
       icon: 'trophy-outline',
       tone: 'success',
-      badge: 'Ativo',
+      badge: 'Activo',
       badgeTone: 'success',
-      title: 'Premium ativo',
+      title: 'Premium activo',
       body: premium.expiresAt
         ? `Válido até ${formatLongDate(premium.expiresAt)}. Obrigado por apoiares o Confere.`
         : 'Obrigado por apoiares o Confere.',
@@ -510,7 +510,7 @@ function describeStatus(
       badge: 'Pendente',
       badgeTone: 'warning',
       title: 'Pagamento em validação',
-      body: 'Recebemos o teu pagamento. Validamos em até 24 horas e avisamos-te quando o Premium ficar ativo.',
+      body: 'Recebemos o teu pagamento. Validamos em até 24 horas e avisamos-te quando o Premium ficar activo.',
     };
   }
   if (premium.status === 'rejected') {
@@ -541,7 +541,7 @@ function describeStatus(
       badge: days <= 1 ? 'Último dia' : `Faltam ${days} dias`,
       badgeTone: days <= 2 ? 'warning' : 'primary',
       title: 'Teste grátis',
-      body: 'Tens acesso a tudo. Depois, ativa o Premium para continuares a criar carrinhos.',
+      body: 'Tens acesso a tudo. Depois, activa o Premium para continuares a criar carrinhos.',
     };
   }
   if (access?.state === 'expired') {
@@ -551,7 +551,7 @@ function describeStatus(
       badge: 'Expirado',
       badgeTone: 'danger',
       title: 'O teu teste grátis terminou',
-      body: 'Ativa o Premium para voltares a criar carrinhos e adicionar produtos.',
+      body: 'Activa o Premium para voltares a criar carrinhos e adicionar produtos.',
     };
   }
   return {

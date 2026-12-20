@@ -7,7 +7,7 @@ const getSnapshot = () => PremiumService.peekAccess();
 const getServerSnapshot = () => null;
 
 /**
- * Acesso atual (Premium / teste grátis / expirado). `null` enquanto ainda não foi calculado.
+ * Acesso actual (Premium / teste grátis / expirado). `null` enquanto ainda não foi calculado.
  * O cálculo é pedido pelo layout raiz ao abrir a app e quando ela volta ao primeiro plano.
  */
 export function useAccess(): Access | null {

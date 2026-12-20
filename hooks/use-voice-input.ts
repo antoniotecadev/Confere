@@ -10,7 +10,7 @@ import { useSpeechAvailable } from '@/hooks/use-speech-available';
 
 /**
  * Há um só reconhecedor de voz no dispositivo, mas vários ecrãs/campos ouvem os seus eventos
- * (ex.: o carrinho fica montado por baixo do ecrã de produto). Só o "dono" atual trata os eventos.
+ * (ex.: o carrinho fica montado por baixo do ecrã de produto). Só o "dono" actual trata os eventos.
  */
 let activeOwner: symbol | null = null;
 
@@ -21,7 +21,7 @@ let activeOwner: symbol | null = null;
 const SILENCE_MS = 1200;
 
 const ERROR_MESSAGES: Partial<Record<ExpoSpeechRecognitionErrorCode, string>> = {
-  'not-allowed': 'Sem permissão para usar o microfone. Ativa-a nas definições do telemóvel ou do browser.',
+  'not-allowed': 'Sem permissão para usar o microfone. Activa-a nas definições do telemóvel ou do browser.',
   'service-not-allowed': 'A voz não está disponível aqui. Usa o microfone do teclado para ditar.',
   'no-speech': 'Não ouvi nada. Toca no microfone e fala logo a seguir.',
   'speech-timeout': 'Não ouvi nada. Toca no microfone e fala logo a seguir.',

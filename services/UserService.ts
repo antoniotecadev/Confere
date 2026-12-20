@@ -98,7 +98,7 @@ class UserServiceClass {
   }
 
   /**
-   * Obtém código de transferência atual
+   * Obtém código de transferência actual
    */
   async getTransferCode(): Promise<string | null> {
     if (this.transferCode) {

@@ -10,7 +10,7 @@ interface SectionHeaderProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** Título de secção dentro de um ecrã, com ação opcional à direita. */
+/** Título de secção dentro de um ecrã, com acção opcional à direita. */
 export function SectionHeader({ title, action, style }: SectionHeaderProps) {
   const styles = useThemedStyles(makeStyles);
   return (

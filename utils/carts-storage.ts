@@ -66,7 +66,7 @@ export const CartsStorage = {
   },
 
   /**
-   * Atualiza um carrinho existente
+   * Actualiza um carrinho existente
    */
   async updateCart(updatedCart: Cart): Promise<void> {
     try {
@@ -77,7 +77,7 @@ export const CartsStorage = {
         await AsyncStorage.setItem(CARTS_STORAGE_KEY, JSON.stringify(carts));
       }
     } catch (error) {
-      console.error('Erro ao atualizar carrinho:', error);
+      console.error('Erro ao actualizar carrinho:', error);
       throw error;
     }
   },

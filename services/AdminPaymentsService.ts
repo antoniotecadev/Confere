@@ -230,7 +230,7 @@ class AdminPaymentsServiceClass {
         const duration = this.formatDuration(durationDays);
         await sendPushNotification(
           pushToken,
-          '✅ Premium Activado!',
+          'Premium activado',
           `O teu pagamento de ${amount.toLocaleString('pt-AO')} Kz foi aprovado. O teu plano de ${duration} está activo até ${expiryLabel}.`,
           { screen: 'Premium' }
         );
@@ -239,7 +239,7 @@ class AdminPaymentsServiceClass {
       return { success: true };
     } catch (err) {
       console.error('[AdminPayments] Erro ao aprovar pagamento:', err);
-      return { success: false, message: 'Erro ao aprovar. Tente novamente.' };
+      return { success: false, message: 'Erro ao aprovar. Tenta outra vez.' };
     }
   }
 
@@ -299,7 +299,7 @@ class AdminPaymentsServiceClass {
       if (pushToken) {
         await sendPushNotification(
           pushToken,
-          '❌ Pagamento Rejeitado',
+          'Pagamento recusado',
           `O teu comprovativo não foi aceite. Motivo: ${reason}. Envia um novo comprovativo válido para activar o Premium.`,
           { screen: 'Premium' }
         );
@@ -308,7 +308,7 @@ class AdminPaymentsServiceClass {
       return { success: true };
     } catch (err) {
       console.error('[AdminPayments] Erro ao rejeitar pagamento:', err);
-      return { success: false, message: 'Erro ao rejeitar. Tente novamente.' };
+      return { success: false, message: 'Erro ao recusar. Tenta outra vez.' };
     }
   }
 

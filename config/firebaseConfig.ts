@@ -17,7 +17,7 @@ const { setPersistence, browserLocalPersistence } =
 
 // TODO: Substituir com suas credenciais do Firebase Console
 // 1. Acesse: https://console.firebase.google.com/
-// 2. Crie um projeto novo
+// 2. Crie um projecto novo
 // 3. Vá em Project Settings > Your apps > Web app
 // 4. Copie as credenciais aqui
 

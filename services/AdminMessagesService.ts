@@ -38,7 +38,7 @@ export class AdminMessagesService {
 
   /**
    * Subscreve a 1.ª página em tempo real (pendentes primeiro, depois mais recentes).
-   * Usa orderByChild('timestamp') + limitToLast diretamente em contacts/ (nó já plano).
+   * Usa orderByChild('timestamp') + limitToLast directamente em contacts/ (nó já plano).
    * Devolve a função de cancelamento.
    */
   static subscribeToFirstPage(callback: (page: MessagesPage) => void): () => void {

@@ -65,7 +65,7 @@ export default function AdminMessagesScreen() {
     if (unsubscribeRef.current) unsubscribeRef.current();
 
     unsubscribeRef.current = AdminMessagesService.subscribeToFirstPage((page: MessagesPage) => {
-      // Atualiza a 1.ª página em tempo real; mantém as páginas extra
+      // Actualiza a 1.ª página em tempo real; mantém as páginas extra
       setAllMessages((prev) => {
         const freshIds = new Set(page.messages.map((m) => m.id));
         const kept = prev.filter(

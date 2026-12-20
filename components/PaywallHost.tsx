@@ -36,11 +36,11 @@ export function PaywallHost() {
         <Text style={styles.body}>
           {pending
             ? 'Recebemos o teu comprovativo. Assim que for validado, podes voltar a criar carrinhos. Normalmente demora poucas horas.'
-            : 'Continuas a ver os teus carrinhos, o histórico e as estatísticas. Para criar carrinhos e adicionar produtos, ativa o Premium.'}
+            : 'Continuas a ver os teus carrinhos, o histórico e as estatísticas. Para criar carrinhos e adicionar produtos, activa o Premium.'}
         </Text>
       </View>
       <View style={styles.actions}>
-        {!pending && <Button title="Ativar Premium" icon="star" onPress={() => go(ROUTES.premium)} />}
+        {!pending && <Button title="Activar Premium" icon="star" onPress={() => go(ROUTES.premium)} />}
         <Button
           title="Falar connosco"
           variant={pending ? 'primary' : 'secondary'}

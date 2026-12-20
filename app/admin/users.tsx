@@ -3,7 +3,7 @@
  *
  * - Pesquisa por ID de utilizador
  * - Estado do Premium, data de expiração e dias restantes
- * - Ativar / estender / desativar Premium à mão
+ * - Activar / estender / desactivar Premium à mão
  * - Dispositivo e histórico de pagamentos do utilizador
  */
 
@@ -60,7 +60,7 @@ export default function AdminUsersScreen() {
   const [notFound, setNotFound] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // Folha de ativação / alteração de plano
+  // Folha de activação / alteração de plano
   const [planModal, setPlanModal] = useState(false);
   const [selectedDays, setSelectedDays] = useState(30);
 
@@ -91,20 +91,20 @@ export default function AdminUsersScreen() {
     setPayments(userPayments);
   };
 
-  // ── Ativar / estender Premium ─────────────────────────────────────────────
+  // ── Activar / estender Premium ─────────────────────────────────────────────
   const handleActivatePlan = () => {
     const status = payments[0]?.status;
     if (status === 'rejected' || status === 'pending' || status === 'expired' || status === null) {
-      showToast(`Não é possível ativar o Premium: o pagamento está "${status}".`, { tone: 'danger' });
+      showToast(`Não é possível activar o Premium: o pagamento está "${status}".`, { tone: 'danger' });
       return;
     }
 
     const plan = PLAN_OPTIONS.find((p) => p.days === selectedDays)!;
-    const action = userData?.isPremium ? 'Estender Premium' : 'Ativar Premium';
+    const action = userData?.isPremium ? 'Estender Premium' : 'Activar Premium';
 
     const detailMsg = userData?.isPremium
-      ? `A expiração atual é estendida em ${plan.label}.`
-      : `O Premium fica ativo durante ${plan.label}.`;
+      ? `A expiração actual é estendida em ${plan.label}.`
+      : `O Premium fica activo durante ${plan.label}.`;
 
     Alert.alert(`${action}?`, `Utilizador: ...${searchId.slice(-8)}\nPlano: ${plan.label}\n\n${detailMsg}`, [
       { text: 'Cancelar', style: 'cancel' },
@@ -124,8 +124,8 @@ export default function AdminUsersScreen() {
           setIsProcessing(false);
 
           if (result.success) {
-            showToast(`Premium ${userData?.isPremium ? 'estendido' : 'ativado'}`, { tone: 'success' });
-            handleSearch(); // atualizar os dados
+            showToast(`Premium ${userData?.isPremium ? 'estendido' : 'activado'}`, { tone: 'success' });
+            handleSearch(); // actualizar os dados
           } else {
             showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
           }
@@ -134,15 +134,15 @@ export default function AdminUsersScreen() {
     ]);
   };
 
-  // ── Desativar Premium ─────────────────────────────────────────────────────
+  // ── Desactivar Premium ─────────────────────────────────────────────────────
   const handleDeactivate = () => {
     Alert.alert(
-      'Desativar Premium?',
+      'Desactivar Premium?',
       `Utilizador: ...${searchId.trim().slice(-8)}\n\nO acesso é removido imediatamente.`,
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Desativar',
+          text: 'Desactivar',
           style: 'destructive',
           onPress: async () => {
             setIsProcessing(true);
@@ -154,7 +154,7 @@ export default function AdminUsersScreen() {
             setIsProcessing(false);
 
             if (result.success) {
-              showToast('Premium desativado', { tone: 'success' });
+              showToast('Premium desactivado', { tone: 'success' });
               handleSearch();
             } else {
               showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
@@ -201,7 +201,7 @@ export default function AdminUsersScreen() {
       </Card>
 
       {notFound && (
-        <EmptyState icon="person-remove-outline" title="Utilizador não encontrado" message="Verifica se o ID está correto." />
+        <EmptyState icon="person-remove-outline" title="Utilizador não encontrado" message="Verifica se o ID está correcto." />
       )}
 
       {userData && (
@@ -217,7 +217,7 @@ export default function AdminUsersScreen() {
                   {userData.userId}
                 </Text>
                 <Badge
-                  label={isPremiumActive ? 'Premium ativo' : 'Sem Premium'}
+                  label={isPremiumActive ? 'Premium activo' : 'Sem Premium'}
                   tone={isPremiumActive ? 'success' : 'danger'}
                 />
               </View>
@@ -252,7 +252,7 @@ export default function AdminUsersScreen() {
             <View style={styles.actionsRow}>
               {isPremiumActive && (
                 <Button
-                  title="Desativar"
+                  title="Desactivar"
                   icon="close-circle-outline"
                   variant="dangerGhost"
                   onPress={handleDeactivate}
@@ -261,7 +261,7 @@ export default function AdminUsersScreen() {
                 />
               )}
               <Button
-                title={isPremiumActive ? 'Estender plano' : 'Ativar Premium'}
+                title={isPremiumActive ? 'Estender plano' : 'Activar Premium'}
                 icon="add-circle-outline"
                 onPress={() => setPlanModal(true)}
                 loading={isProcessing}
@@ -341,8 +341,8 @@ export default function AdminUsersScreen() {
       <Sheet
         visible={planModal}
         onClose={() => setPlanModal(false)}
-        title={isPremiumActive ? 'Estender plano' : 'Ativar Premium'}
-        subtitle={`Escolhe a duração a ${isPremiumActive ? 'adicionar' : 'ativar'}:`}
+        title={isPremiumActive ? 'Estender plano' : 'Activar Premium'}
+        subtitle={`Escolhe a duração a ${isPremiumActive ? 'adicionar' : 'activar'}:`}
         footer={
           <>
             <Button title="Confirmar" icon="diamond-outline" onPress={handleActivatePlan} />

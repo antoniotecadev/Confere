@@ -35,7 +35,7 @@ const MODULES: {
   {
     id: 'users',
     title: 'Utilizadores',
-    description: 'Ativar, desativar e alterar planos',
+    description: 'Activar, desactivar e alterar planos',
     icon: 'people-outline',
     route: '/admin/users',
   },
@@ -49,7 +49,7 @@ const MODULES: {
   {
     id: 'audit',
     title: 'Auditoria',
-    description: 'Histórico de todas as ações dos admins',
+    description: 'Histórico de todas as acções dos admins',
     icon: 'document-text-outline',
     route: '/admin/audit',
   },
@@ -122,7 +122,7 @@ export default function AdminDashboard() {
         <View style={styles.noticeRow}>
           <Ionicons name="shield-checkmark-outline" size={22} color={t.colors.primary} />
           <Text style={styles.noticeText}>
-            Todas as ações ficam registadas com o teu email e dispositivo para auditoria.
+            Todas as acções ficam registadas com o teu email e dispositivo para auditoria.
           </Text>
         </View>
       </Card>

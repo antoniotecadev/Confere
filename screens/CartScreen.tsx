@@ -127,7 +127,7 @@ export default function CartScreen() {
     }
   });
 
-  // ── Ações ────────────────────────────────────────────────────────────────
+  // ── Acções ────────────────────────────────────────────────────────────────
   const quickAdd = async () => {
     const name = quickName.trim();
     if (!name) {
@@ -170,7 +170,7 @@ export default function CartScreen() {
     };
     await persist(items.map((it) => (it.id === updated.id ? updated : it)));
     setEditing(null);
-    showToast('Produto atualizado', { tone: 'success' });
+    showToast('Produto actualizado', { tone: 'success' });
   };
 
   const removeItem = async (item: CartItem) => {

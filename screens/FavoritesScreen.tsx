@@ -64,7 +64,7 @@ export default function FavoritesScreen() {
   );
 
   const handleToggleFavorite = async (product: FavoriteProduct) => {
-    // Muda logo no ecrã; o armazenamento atualiza a seguir
+    // Muda logo no ecrã; o armazenamento actualiza a seguir
     setFavorites((current) =>
       current?.map((p) => (p.name === product.name ? { ...p, isMarkedFavorite: !p.isMarkedFavorite } : p)) ?? null
     );
@@ -281,7 +281,7 @@ const makeStyles = (t: Theme) =>
     intro: { ...t.type.footnote, color: t.colors.textMuted, marginBottom: t.space.xxs },
     titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
     titleTexts: { flex: 1, gap: 2 },
-    name: { ...t.type.bodyStrong, color: t.colors.text, textTransform: 'capitalize' },
+    name: { ...t.type.bodyStrong, color: t.colors.text },
     muted: { ...t.type.footnote, color: t.colors.textMuted },
     stats: { flexDirection: 'row', gap: t.space.sm },
     stat: { flex: 1, gap: t.space.xxs },

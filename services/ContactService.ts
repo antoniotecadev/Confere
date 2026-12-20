@@ -73,7 +73,7 @@ export class ContactService {
       console.error('Erro ao enviar mensagem de contacto:', error);
       return {
         success: false,
-        message: 'Erro ao enviar mensagem. Tente novamente mais tarde.',
+        message: 'Não foi possível enviar a mensagem. Tenta outra vez mais tarde.',
       };
     }
   }

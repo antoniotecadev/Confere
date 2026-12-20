@@ -37,6 +37,12 @@ export interface ProductByStore {
   purchaseCount: number;
 }
 
+/** Nome para mostrar: como foi escrito, com a primeira letra maiúscula. */
+const displayName = (name: string) => {
+  const trimmed = name.trim();
+  return trimmed.charAt(0).toLocaleUpperCase('pt') + trimmed.slice(1);
+};
+
 class ShoppingListServiceClass {
   /**
    * Obter todos os itens da lista
@@ -87,7 +93,7 @@ class ShoppingListServiceClass {
   }
 
   /**
-   * Atualizar item
+   * Actualizar item
    */
   async updateItem(itemId: string, updates: Partial<ShoppingListItem>): Promise<void> {
     const items = await this.getItems();
@@ -121,6 +127,15 @@ class ShoppingListServiceClass {
     const items = await this.getItems();
     const filtered = items.filter((item) => item.id !== itemId);
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+  }
+
+  /**
+   * Repor um item removido (Desfazer), com o mesmo id e na posição onde estava
+   */
+  async restoreItem(item: ShoppingListItem, index: number): Promise<void> {
+    const items = (await this.getItems()).filter((i) => i.id !== item.id);
+    items.splice(Math.max(0, Math.min(index, items.length)), 0, item);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   }
 
   /**
@@ -237,20 +252,24 @@ class ShoppingListServiceClass {
    */
   async getSuggestedProducts(limit: number = 10): Promise<Array<{ name: string; count: number }>> {
     try {
-      const carts = await CartsStorage.getAllCarts();
-      const productCount: { [key: string]: number } = {};
+      // Mais recentes primeiro: o nome mostrado é o escrito da última vez ("Açúcar", não "acucar")
+      const carts = (await CartsStorage.getAllCarts()).sort(
+        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      );
+      const products = new Map<string, { name: string; count: number }>();
 
-      // Contar frequência de produtos
+      // Contar frequência de produtos (agrupados pelo nome normalizado)
       for (const cart of carts) {
         for (const product of cart.items) {
-          const normalized = this.normalizeProductName(product.name);
-          productCount[normalized] = (productCount[normalized] || 0) + 1;
+          const key = this.normalizeProductName(product.name);
+          const current = products.get(key);
+          if (current) current.count += 1;
+          else if (key) products.set(key, { name: displayName(product.name), count: 1 });
         }
       }
 
       // Ordenar por frequência
-      const sorted = Object.entries(productCount)
-        .map(([name, count]) => ({ name, count }))
+      const sorted = [...products.values()]
         .sort((a, b) => b.count - a.count)
         .slice(0, limit);
 

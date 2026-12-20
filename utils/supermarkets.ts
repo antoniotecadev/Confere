@@ -144,7 +144,7 @@ export const supermarketPlaceholder = require('@/assets/images/supermarkets/plac
 export function findSupermarket(cartName: string): Supermarket | null {
   const normalizedCartName = cartName.toLowerCase().trim();
   
-  // Procura por correspondência exata ou parcial
+  // Procura por correspondência exacta ou parcial
   for (const supermarket of supermarkets) {
     for (const term of supermarket.searchTerms) {
       if (normalizedCartName.includes(term.toLowerCase())) {

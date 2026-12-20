@@ -139,15 +139,15 @@ export default function ShoppingListScreen() {
   };
 
   const handleRemove = async (item: ShoppingListItem) => {
+    const index = (await ShoppingListService.getItems()).findIndex((i) => i.id === item.id);
     await ShoppingListService.removeItem(item.id);
     await load();
     showToast(`${item.name} saiu da lista`, {
       action: {
         label: 'Desfazer',
         onPress: async () => {
-          // O serviço não tem "repor": cria de novo e copia os dados antigos (preço, loja, marcado)
-          const restored = await ShoppingListService.addItem(item.name, item.quantity, item.unit, item.expectedPrice);
-          await ShoppingListService.updateItem(restored.id, { ...item, id: restored.id });
+          // Volta exactamente como estava: mesmo id, dados e posição
+          await ShoppingListService.restoreItem(item, index);
           await load();
         },
       },

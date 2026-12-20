@@ -294,7 +294,7 @@ class PremiumServiceClass {
 
   /**
    * Verifica se o usuário tem pagamento pendente
-   * ✅ OTIMIZADO: Lê apenas a pasta do próprio usuário (sem query, direto!)
+   * ✅ OPTIMIZADO: Lê apenas a pasta do próprio usuário (sem query, directo!)
    */
   async hasPendingPayment(): Promise<boolean> {
     try {
@@ -393,7 +393,7 @@ class PremiumServiceClass {
   }
 
   /**
-   * Força atualização do cache
+   * Força actualização do cache
    */
   async refreshStatus(): Promise<PremiumStatus> {
     return this.syncStatus();

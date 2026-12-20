@@ -1,9 +1,9 @@
 /**
  * Admin — auditoria.
  *
- * - Histórico das ações dos admins em tempo real (1.ª página) + "Carregar mais"
- * - Filtro por tipo de ação
- * - Cada registo mostra: ação, admin, utilizador alvo, detalhes e data
+ * - Histórico das acções dos admins em tempo real (1.ª página) + "Carregar mais"
+ * - Filtro por tipo de acção
+ * - Cada registo mostra: acção, admin, utilizador alvo, detalhes e data
  * - Só leitura (imutável por design)
  */
 
@@ -40,8 +40,8 @@ const ACTION_META: Record<AuditAction, { label: string; icon: IconName; tone: To
   admin_login: { label: 'Entrada', icon: 'log-in-outline', tone: 'primary' },
   admin_login_failed: { label: 'Entrada falhada', icon: 'alert-circle-outline', tone: 'danger' },
   admin_logout: { label: 'Saída', icon: 'log-out-outline', tone: 'neutral' },
-  premium_activate: { label: 'Ativar Premium', icon: 'diamond', tone: 'success' },
-  premium_deactivate: { label: 'Desativar Premium', icon: 'diamond-outline', tone: 'danger' },
+  premium_activate: { label: 'Activar Premium', icon: 'diamond', tone: 'success' },
+  premium_deactivate: { label: 'Desactivar Premium', icon: 'diamond-outline', tone: 'danger' },
   premium_plan_change: { label: 'Alterar plano', icon: 'swap-horizontal-outline', tone: 'primary' },
   payment_approve: { label: 'Aprovar pagamento', icon: 'checkmark-circle', tone: 'success' },
   payment_reject: { label: 'Rejeitar pagamento', icon: 'close-circle', tone: 'danger' },
@@ -108,7 +108,7 @@ export default function AdminAuditScreen() {
       }
       const { result, more, cur } = toPage(entries);
 
-      // Atualiza a 1.ª página em tempo real; mantém as páginas extra
+      // Actualiza a 1.ª página em tempo real; mantém as páginas extra
       setAllEntries((prev) => {
         const freshIds = new Set(result.map((e) => e.id));
         const kept = prev.filter((e) => !freshIds.has(e.id) && (cur === null || (e.clientTimestamp ?? 0) < cur));
@@ -232,7 +232,7 @@ export default function AdminAuditScreen() {
         style={styles.constrained}
         contentContainerStyle={styles.chips}
         accessibilityRole="tablist"
-        accessibilityLabel="Filtrar por tipo de ação"
+        accessibilityLabel="Filtrar por tipo de acção"
       >
         {FILTER_TABS.map((tab) => (
           <Chip
@@ -297,7 +297,7 @@ export default function AdminAuditScreen() {
           <EmptyState
             icon="document-text-outline"
             title="Sem registos"
-            message={activeTab === 'all' ? 'Ainda não há ações registadas.' : 'Não há registos neste filtro.'}
+            message={activeTab === 'all' ? 'Ainda não há acções registadas.' : 'Não há registos neste filtro.'}
           />
         }
       />

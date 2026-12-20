@@ -31,23 +31,23 @@ const SCHEDULE_VERSION = '2';
 // ── Mensagens variadas (angolanas e simpáticas) ──────────────────────────────
 const MESSAGES: Record<keyof typeof IDS, { title: string; body: string }> = {
   FRIDAY: {
-    title: '🛒 Fim-de-semana de compras aí vem!',
+    title: 'Fim-de-semana de compras aí vem!',
     body: 'Já preparaste a lista? Abre o Confere e nunca mais pagues a mais no supermercado.',
   },
   SATURDAY: {
-    title: '💰 Sábado é dia de abastecer!',
+    title: 'Sábado é dia de abastecer!',
     body: 'Shoprite, Kero ou Candando hoje? Deixa o Confere conferir tudo no caixa por ti.',
   },
   SUNDAY: {
-    title: '🧾 Último dia para as compras da semana',
+    title: 'Último dia para as compras da semana',
     body: 'Não saias de casa sem o Confere. Cada Kwanza conta!',
   },
   FIRST: {
-    title: '🎉 Mês novo, compras novas!',
+    title: 'Mês novo, compras novas!',
     body: 'Já recebeste? Faz as compras do mês com o Confere e fica a par de tudo o que gastas.',
   },
   FIFTEENTH: {
-    title: '📊 Metade do mês — como estão as compras?',
+    title: 'Metade do mês — como estão as compras?',
     body: 'Abre o Confere para ver as tuas estatísticas e saber quanto ainda podes gastar.',
   },
 };
@@ -197,7 +197,7 @@ export async function disableNotifications(): Promise<void> {
   await AsyncStorage.removeItem(SCHEDULED_VERSION_KEY);
 }
 
-// ── Reativa (após desligar)
+// ── Reactiva (após desligar)
 export async function enableNotifications(): Promise<void> {
   if (IS_WEB) return;
   await AsyncStorage.removeItem(SCHEDULED_VERSION_KEY);

@@ -90,7 +90,7 @@ export const BackupService = {
    */
   async restoreBackup(): Promise<{ success: boolean; error?: string }> {
     try {
-      // Selecionar arquivo
+      // Seleccionar arquivo
       const result = await DocumentPicker.getDocumentAsync({
         type: 'application/json',
         copyToCacheDirectory: true,

@@ -72,7 +72,7 @@ class AuditLogServiceClass {
       });
     } catch (err) {
       // Não deixar falha de log bloquear a acção principal
-      console.warn('[AuditLog] Falha ao registar ação:', err);
+      console.warn('[AuditLog] Falha ao registar acção:', err);
     }
   }
 }

@@ -27,7 +27,7 @@ export default function MoreScreen() {
     {
       icon: 'star-outline',
       title: 'Premium',
-      subtitle: access?.state === 'premium' ? 'Ativo' : 'Ver planos e pagamento',
+      subtitle: access?.state === 'premium' ? 'Activo' : 'Ver planos e pagamento',
       href: ROUTES.premium,
     },
     { icon: 'settings-outline', title: 'Definições', subtitle: 'Cópia de segurança e dados', href: ROUTES.settings },
