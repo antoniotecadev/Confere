@@ -1,4 +1,5 @@
 import { database } from '@/config/firebaseConfig';
+import { DEFAULT_PLAN } from '@/constants/plans';
 import { isOnline, withTimeout } from '@/services/network';
 import * as SecureStore from '@/services/secure-storage';
 import { get, push, ref, serverTimestamp, set, update } from 'firebase/database';
@@ -328,7 +329,7 @@ class PremiumServiceClass {
   /**
    * Envia comprovativo de pagamento Multicaixa
    */
-  async submitPayment(receiptUri: string, amount: number = 1500, durationDays: number = 30): Promise<{ success: boolean; message?: string }> {
+  async submitPayment(receiptUri: string, amount: number = DEFAULT_PLAN.price, durationDays: number = DEFAULT_PLAN.durationDays): Promise<{ success: boolean; message?: string }> {
     try {
       const userId = await UserService.getUserId();
 

@@ -28,18 +28,15 @@ import {
   Sheet,
   TextField,
 } from '@/components/ui';
+import { PLANS } from '@/constants/plans';
 import type { Theme } from '@/constants/theme';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { formatKz } from '@/utils/price';
 import { showToast } from '@/utils/toast';
 import { ADMIN_MAX_WIDTH, useAdmin } from './_layout';
 
-const PLAN_OPTIONS = [
-  { label: '30 dias', days: 30, price: 1500 },
-  { label: '3 meses', days: 90, price: 3900 },
-  { label: '6 meses', days: 180, price: 7500 },
-  { label: '1 ano', days: 365, price: 12000 },
-];
+// Mesmos planos e preços do ecrã Premium (constants/plans.ts)
+const PLAN_OPTIONS = PLANS.map((plan) => ({ label: plan.label, days: plan.durationDays, price: plan.price }));
 
 const PAYMENT_STATUS = {
   approved: { label: 'Aprovado', tone: 'success' },

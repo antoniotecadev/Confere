@@ -24,6 +24,18 @@ O acesso tem 3 estados (`AccessState` em `services/PremiumService.ts`):
 | `premium` | Pagamento aprovado e dentro da validade              | Sim                         |
 | `expired` | Teste terminado e sem Premium válido                 | **Não**                     |
 
+**Preços** (desde Dezembro de 2026; definidos só em `constants/plans.ts`, usados pelo ecrã Premium, pelo painel de
+administração e pelo envio do pagamento):
+
+| Plano   | Preço    | Por mês | Desconto       |
+|---------|----------|---------|----------------|
+| 1 mês   | 750 Kz   | 750 Kz  | —              |
+| 3 meses | 2 000 Kz | 667 Kz  | 11%            |
+| 6 meses | 3 750 Kz | 625 Kz  | 1 mês grátis   |
+| 1 ano   | 6 000 Kz | 500 Kz  | 4 meses grátis |
+
+Para mudar um preço, muda só o `price` do plano: o preço riscado, o valor por mês e a poupança são calculados.
+
 **O que fica bloqueado em `expired`:** criar carrinho, adicionar/editar/remover produtos, adição rápida, preço inline e
 alterar o supermercado de um carrinho. **Continua livre:** ver carrinhos antigos, Início, histórico de conferências,
 estatísticas, lista de compras, orçamento, favoritos, preços, calculadora, definições, Premium e contacto.

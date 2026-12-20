@@ -18,6 +18,7 @@ import {
   SectionHeader,
   SkeletonList,
 } from '@/components/ui';
+import { PLANS } from '@/constants/plans';
 import type { Theme } from '@/constants/theme';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
@@ -31,53 +32,8 @@ import { showToast } from '@/utils/toast';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
-// ─── Pacotes de subscrição ───────────────────────────────────────────────────
-const PACKAGES = [
-  {
-    id: 'monthly',
-    label: '1 mês',
-    durationDays: 30,
-    price: 1500,
-    originalPrice: 1500,
-    badge: null as string | null,
-    highlight: false,
-    pricePerMonth: 1500,
-    savingNote: null as string | null,
-  },
-  {
-    id: '3months',
-    label: '3 meses',
-    durationDays: 90,
-    price: 3900,
-    originalPrice: 4500,
-    badge: '-13%',
-    highlight: false,
-    pricePerMonth: 1300,
-    savingNote: 'Poupas 600 Kz',
-  },
-  {
-    id: '6months',
-    label: '6 meses',
-    durationDays: 180,
-    price: 7500,
-    originalPrice: 9000,
-    badge: 'Popular',
-    highlight: true,
-    pricePerMonth: 1250,
-    savingNote: '1 mês grátis',
-  },
-  {
-    id: 'annual',
-    label: '1 ano',
-    durationDays: 365,
-    price: 12000,
-    originalPrice: 18000,
-    badge: 'Melhor valor',
-    highlight: false,
-    pricePerMonth: 1000,
-    savingNote: '4 meses grátis',
-  },
-] as const;
+// Pacotes de subscrição: preços em constants/plans.ts
+const PACKAGES = PLANS;
 
 const BENEFITS: { icon: IconName; text: string }[] = [
   { icon: 'close-circle-outline', text: 'Sem anúncios' },
