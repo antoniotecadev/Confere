@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import {
   AppHeader,
@@ -50,6 +50,8 @@ interface EditDraft {
 export default function CartScreen() {
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
+  // Telemóveis de ecrã estreito (≤ 360 px): textos e valores mais compactos
+  const narrow = useWindowDimensions().width <= 360;
   const params = useLocalSearchParams<{ id: string }>();
   const cartId = String(params.id);
 
@@ -230,7 +232,7 @@ export default function CartScreen() {
         />
         <View style={styles.quickRow}>
           <TextField
-            placeholder="Preço (opcional)"
+            placeholder="Preço"
             accessibilityLabel="Preço"
             variant="money"
             value={quickPrice}
@@ -244,7 +246,7 @@ export default function CartScreen() {
         </View>
         <VoiceStatus voice={quickVoice} />
         <Button
-          title="Adicionar com foto ou quantidade"
+          title={narrow ? 'Com foto ou quantidade' : 'Adicionar com foto ou quantidade'}
           icon="camera-outline"
           variant="ghost"
           size="small"
@@ -289,10 +291,10 @@ export default function CartScreen() {
         <View style={styles.footerRow}>
           <View style={styles.flex}>
             <Text style={styles.totalLabel}>Total</Text>
-            <Money value={total} size="title" />
+            <Money value={total} size={narrow ? 'subtitle' : 'title'} />
           </View>
           <Button
-            title="Terminar e conferir"
+            title={narrow ? 'Conferir' : 'Terminar e conferir'}
             icon="checkmark-done"
             block={false}
             disabled={!items.length}
@@ -577,12 +579,12 @@ function DailyBudget({ total, budget }: { total: number; budget: number }) {
 
 const makeStyles = (t: Theme) =>
   StyleSheet.create({
-    flex: { flex: 1 },
+    flex: { flex: 1, minWidth: 0 },
     list: { padding: t.space.md, paddingBottom: t.space.xl, flexGrow: 1 },
     headerContent: { gap: t.space.md, marginBottom: t.space.xs },
     separator: { height: t.space.xs },
     quickRow: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
-    quickButton: { minHeight: t.size.input },
+    quickButton: { minHeight: t.size.input, flexShrink: 0 },
     headerLogo: {
       width: 44,
       height: 44,

@@ -2,21 +2,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /** Preferências do modo inteligente, guardadas no telemóvel. */
 export interface SmartModePrefs {
-  /** O agente responde em voz alta. */
-  voiceReplies: boolean;
   /** Mostrar as dicas de frases no ecrã. */
   showHints: boolean;
-  /** Depois de cada resposta volta a ouvir sozinho (sem tocar). */
-  autoListen: boolean;
   /** A apresentação da 1.ª vez já foi vista. */
   introSeen: boolean;
 }
 
 const KEY = '@confere:smartMode';
 export const DEFAULT_SMART_PREFS: SmartModePrefs = {
-  voiceReplies: true,
   showHints: true,
-  autoListen: true,
   introSeen: false,
 };
 

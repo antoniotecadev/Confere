@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -26,18 +26,24 @@ export type OrbMood =
   | 'error'
   | 'speaking'
   | 'paused'
-  | 'blocked';
+  | 'blocked'
+  /** Dedo no botão, a gravar (como no WhatsApp). */
+  | 'recording';
 
 interface AgentOrbProps {
   mood: OrbMood;
   size: number;
   /** Muda a cada palavra ouvida: o núcleo "reage" à voz. */
   pulseKey?: string;
-  onPress?: () => void;
+  /** Segurar e falar: pressionar começa, soltar termina. */
+  onPressIn?: () => void;
+  onPressOut?: () => void;
   accessibilityLabel: string;
+  accessibilityHint?: string;
 }
 
-const GRADIENTS: Record<'active' | 'success' | 'error' | 'off', readonly [string, string, string]> = {
+const GRADIENTS: Record<'active' | 'success' | 'error' | 'off' | 'recording', readonly [string, string, string]> = {
+  recording: ['#FCA5A5', '#EF4444', '#991B1B'],
   active: ['#7DD3FC', '#2563EB', '#1E3A8A'],
   success: ['#86EFAC', '#16A34A', '#14532D'],
   error: ['#FCA5A5', '#DC2626', '#7F1D1D'],
@@ -50,7 +56,7 @@ const RING_COUNT = 3;
  * O agente: um núcleo de vidro azul que respira, ondas que se espalham quando ouve,
  * um arco que roda quando pensa e barras quando fala. Leve: só transformações e opacidade.
  */
-export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: AgentOrbProps) {
+export function AgentOrb({ mood, size, pulseKey, onPressIn, onPressOut, accessibilityLabel, accessibilityHint }: AgentOrbProps) {
   const reduceMotion = useReducedMotion();
   const breathe = useSharedValue(1);
   const bump = useSharedValue(1);
@@ -61,7 +67,12 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
   const bars = [useSharedValue(0.3), useSharedValue(0.3), useSharedValue(0.3), useSharedValue(0.3), useSharedValue(0.3)];
 
   const active = mood !== 'paused' && mood !== 'blocked';
-  const listening = mood === 'listening' || mood === 'hearing' || mood === 'idle';
+  const listening = mood === 'listening' || mood === 'hearing' || mood === 'idle' || mood === 'recording';
+  const recording = mood === 'recording';
+  const held = useSharedValue(1);
+  useEffect(() => {
+    held.value = withTiming(recording ? 1.14 : 1, { duration: reduceMotion ? 0 : 140 });
+  }, [held, recording, reduceMotion]);
 
   // Respiração do núcleo e ondas
   useEffect(() => {
@@ -74,7 +85,7 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
       });
       return;
     }
-    const fast = mood === 'hearing';
+    const fast = mood === 'hearing' || mood === 'recording';
     breathe.value = withRepeat(
       withTiming(fast ? 1.07 : 1.04, { duration: fast ? 700 : 1800, easing: Easing.inOut(Easing.sin) }),
       -1,
@@ -140,7 +151,7 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
   }, [mood, reduceMotion]);
 
   const coreStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: shake.value }, { scale: breathe.value * bump.value }],
+    transform: [{ translateX: shake.value }, { scale: breathe.value * bump.value * held.value }],
   }));
   const flashStyle = useAnimatedStyle(() => ({ opacity: flash.value }));
   const arcStyle = useAnimatedStyle(() => ({ transform: [{ rotate: `${spin.value}deg` }], opacity: mood === 'thinking' ? 1 : 0 }));
@@ -156,10 +167,10 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
     useAnimatedStyle(() => ({ transform: [{ scaleY: bar.value }] }))
   );
 
-  const palette = mood === 'success' ? 'success' : mood === 'error' ? 'error' : active ? 'active' : 'off';
+  const palette = recording ? 'recording' : mood === 'success' ? 'success' : mood === 'error' ? 'error' : active ? 'active' : 'off';
   const core = size * 0.62;
   const icon =
-    mood === 'ready'
+    mood === 'ready' || recording
       ? 'mic'
       : mood === 'paused' || mood === 'blocked'
         ? 'mic-off'
@@ -171,11 +182,16 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
 
   return (
     <Pressable
-      onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      unstable_pressDelay={0}
+      // Mexer um pouco o dedo não pode parar a gravação
+      pressRetentionOffset={{ top: 400, bottom: 400, left: 400, right: 400 }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={[styles.box, { width: size, height: size }]}
-      hitSlop={8}
+      accessibilityHint={accessibilityHint}
+      style={[styles.box, NO_SELECT, { width: size, height: size }]}
+      hitSlop={12}
     >
       {ringStyles.map((style, i) => (
         <Animated.View
@@ -183,7 +199,12 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
           pointerEvents="none"
           style={[
             styles.ring,
-            { width: core, height: core, borderRadius: core / 2, borderColor: active ? '#60A5FA' : '#94A3B8' },
+            {
+              width: core,
+              height: core,
+              borderRadius: core / 2,
+              borderColor: recording ? '#F87171' : active ? '#60A5FA' : '#94A3B8',
+            },
             style,
           ]}
         />
@@ -199,7 +220,11 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
             width: core,
             height: core,
             borderRadius: core / 2,
-            boxShadow: active ? `0 0 ${Math.round(size * 0.28)}px rgba(56, 189, 248, 0.55)` : 'none',
+            boxShadow: recording
+              ? `0 0 ${Math.round(size * 0.32)}px rgba(239, 68, 68, 0.6)`
+              : active
+                ? `0 0 ${Math.round(size * 0.28)}px rgba(56, 189, 248, 0.55)`
+                : 'none',
           },
           coreStyle,
         ]}
@@ -231,6 +256,12 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
     </Pressable>
   );
 }
+
+/** Segurar no browser: sem seleccionar texto, sem menu de "copiar" e sem deslocar a página. */
+const NO_SELECT: ViewStyle =
+  Platform.OS === 'web'
+    ? ({ userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', touchAction: 'none' } as unknown as ViewStyle)
+    : {};
 
 const styles = StyleSheet.create({
   box: { alignItems: 'center', justifyContent: 'center' },

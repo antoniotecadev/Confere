@@ -1,13 +1,13 @@
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import * as Haptics from 'expo-haptics';
 import type { Ref } from 'react';
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Modal, Platform, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
 import { newItemId, totalOf, type useCartActions } from '@/hooks/use-cart-actions';
-import { useVoiceTurn, type TurnMode } from '@/hooks/use-voice-turn';
-import { speechOut, spokenKz } from '@/services/speech-out';
+import { usePushToTalk, type TalkMode, type TalkResult } from '@/hooks/use-push-to-talk';
 import type { CartItem } from '@/utils/carts-storage';
 import { formatKz } from '@/utils/price';
 import { DEFAULT_SMART_PREFS, loadSmartPrefs, saveSmartPrefs, type SmartModePrefs } from '@/utils/smart-mode-prefs';
@@ -20,7 +20,7 @@ import { SmartItemList } from './SmartItemList';
 import { SmartCaption, SmartDraft, SmartHints, SmartMenu, TopButton, type ReplyTone } from './SmartParts';
 
 export interface SmartModeHandle {
-  /** Abrir o modo (chamar dentro do toque: no iPhone o microfone, o som e a voz só arrancam com um gesto). */
+  /** Abrir o modo (chamar dentro do toque, para o som de abertura tocar no iPhone). */
   open: () => void;
 }
 
@@ -38,18 +38,24 @@ interface Draft {
   quantity: number;
 }
 
-/** Pausa entre a resposta e a próxima escuta (o som acabar). */
-const RELISTEN_DELAY_MS = 350;
 const KEEP_AWAKE_TAG = 'smart-mode';
 /** Fotos de produtos tirados por voz: há mais tempo para "desfaz". */
 const PHOTO_DELETE_MS = 120_000;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
+/** Vibração curta ao começar a gravar (como no WhatsApp). */
+function tick() {
+  if (Platform.OS === 'web') {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate?.(12);
+  } else {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }
+}
 
 /**
- * Modo inteligente: um "agente" de ecrã inteiro que regista os produtos por voz.
- * Sem IA nem servidor: reconhecimento de voz do sistema + intérprete de frases em português.
+ * Modo inteligente: regista os produtos por voz, a segurar e falar (como as mensagens de voz do
+ * WhatsApp). Sem IA nem servidor: reconhecimento de voz do sistema + intérprete de frases em português.
  */
 export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const insets = useSafeAreaInsets();
@@ -74,6 +80,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [forceHints, setForceHints] = useState(false);
 
+  const visibleRef = useRef(false);
   const undoStack = useRef<CartItem[][]>([]);
   const lastItemId = useRef<string | null>(null);
   const askWhich = useRef<{ candidates: CartItem[]; quantity?: number } | null>(null);
@@ -84,37 +91,15 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
   const items = actions.cart?.items ?? [];
   const total = totalOf(items);
-  const speaking = useSyncExternalStore(
-    speechOut.subscribe,
-    () => speechOut.speaking,
-    () => false,
-  );
 
-  /** O modo está aberto (para continuações assíncronas). */
-  const visibleRef = useRef(false);
-  const menuOpenRef = useRef(false);
-  /** Não voltar a ouvir sozinho (o sistema pediu um toque, ou a pessoa disse "pausa"). */
-  const autoBlocked = useRef(false);
-  /** Vezes seguidas sem ouvir nada: à 2.ª, parar e esperar um toque. */
-  const emptyTurns = useRef(0);
-  /** O sistema recusou ouvir sem toque: nesta sessão, cada frase começa com um toque. */
-  const autoRefused = useRef(false);
-  /** Fim da última resposta falada (só se volta a ouvir depois). */
-  const speechDone = useRef<Promise<void>>(Promise.resolve());
-
-  const phraseRef = useRef<(text: string, mode: TurnMode, auto: boolean) => void>(() => {});
-  const refusedRef = useRef<() => void>(() => {});
-  const turn = useVoiceTurn({
-    onPhrase: (text, mode, auto) => phraseRef.current(text, mode, auto),
-    onRefused: () => refusedRef.current(),
-  });
+  const resultRef = useRef<(result: TalkResult) => void>(() => {});
+  const talk = usePushToTalk((result) => resultRef.current(result));
 
   // ── Preferências ───────────────────────────────────────────────────────
   useEffect(() => {
     void loadSmartPrefs().then((loaded) => {
       prefsRef.current = loaded;
       setPrefs(loaded);
-      speechOut.setEnabled(loaded.voiceReplies);
     });
   }, []);
 
@@ -123,7 +108,6 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     prefsRef.current = next;
     setPrefs(next);
     void saveSmartPrefs(next);
-    if (patch.voiceReplies !== undefined) speechOut.setEnabled(patch.voiceReplies);
   }, []);
 
   // Ecrã sempre ligado enquanto o modo está aberto
@@ -143,10 +127,9 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     [],
   );
 
-  // ── Retorno: legenda, voz, agente ──────────────────────────────────────
+  // ── Retorno no ecrã ────────────────────────────────────────────────────
   const setMenu = (open: boolean) => {
-    menuOpenRef.current = open;
-    if (open) turn.cancel();
+    if (open) talk.cancel();
     setMenuOpen(open);
   };
 
@@ -155,17 +138,12 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     setDraftState(next);
   };
 
-  /** Mostra a resposta e (se ligado) di-la. `speech: null` = só escrita. */
-  const respond = (text: string, tone: ReplyTone = 'info', speech: string | null = text, undoable = false) => {
-    setReply({ text, tone, undoable });
-    // O microfone está sempre desligado aqui: a voz da app nunca é ouvida como ordem
-    speechDone.current = speech && prefsRef.current.voiceReplies ? speechOut.say(speech) : Promise.resolve();
-  };
+  const respond = (text: string, tone: ReplyTone = 'info', undoable = false) => setReply({ text, tone, undoable });
 
   const flash = (mood: OrbMood) => {
     if (moodTimer.current) clearTimeout(moodTimer.current);
     setTransientMood(mood);
-    moodTimer.current = setTimeout(() => setTransientMood(null), 900);
+    moodTimer.current = setTimeout(() => setTransientMood(null), 700);
   };
 
   const highlight = (id: string) => {
@@ -185,11 +163,11 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     const spent = totalOf(actions.getItems());
     if (spent > budget && !budgetWarned.current.over) {
       budgetWarned.current = { near: true, over: true };
-      return ' Atenção: passaste o orçamento de hoje.';
+      return ' · Passaste o orçamento!';
     }
     if (spent >= budget * 0.8 && !budgetWarned.current.near) {
       budgetWarned.current.near = true;
-      return ' Já usaste 80% do orçamento.';
+      return ' · Já usaste 80% do orçamento';
     }
     return '';
   };
@@ -201,13 +179,13 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
   const findItem = (query: string) => findBestMatch(actions.getItems(), query, (item) => item.name);
 
-  const afterChange = (item: CartItem, text: string, speech: string) => {
+  const afterChange = (item: CartItem, text: string) => {
     lastItemId.current = item.id;
     highlight(item.id);
     playSound('beep');
     flash('success');
     const note = budgetNote();
-    respond(text + note, note ? 'warning' : 'success', speech + note, true);
+    respond(text + note, note ? 'warning' : 'success', true);
   };
 
   // ── Acções ─────────────────────────────────────────────────────────────
@@ -220,28 +198,20 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     if (same && (price === null || price === same.price)) {
       const updated = { ...same, quantity: same.quantity + quantity };
       await actions.persist(list.map((item) => (item.id === same.id ? updated : item)));
-      afterChange(updated, `${same.name}: agora são ${updated.quantity}`, `${same.name}, agora são ${updated.quantity}.`);
+      afterChange(updated, `${same.name}: agora são ${updated.quantity}`);
       return;
     }
     if (same && same.price === 0 && price) {
       const updated = { ...same, price, quantity: quantity > 1 ? quantity : same.quantity };
       await actions.persist(list.map((item) => (item.id === same.id ? updated : item)));
-      afterChange(updated, `${same.name} — ${formatKz(price)}`, `${same.name}, ${spokenKz(price)}.`);
+      afterChange(updated, `${same.name} — ${formatKz(price)}`);
       return;
     }
 
     const item: CartItem = { id: newItemId(), name, price: price ?? 0, quantity };
     await actions.persist([...list, item]);
     const label = quantity > 1 ? `${quantity} × ${name}` : name;
-    if (price) {
-      afterChange(
-        item,
-        `${label} — ${formatKz(price)}${quantity > 1 ? ' cada' : ''}`,
-        `${quantity > 1 ? `${quantity} ${name}` : name}, ${spokenKz(price)}${quantity > 1 ? ' cada' : ''}.`,
-      );
-    } else {
-      afterChange(item, `${label} — sem preço`, `${name}, sem preço.`);
-    }
+    afterChange(item, price ? `${label} — ${formatKz(price)}${quantity > 1 ? ' cada' : ''}` : `${label} — sem preço`);
   };
 
   /** Produto só com nome: entra sem preço (a pessoa pode dizer o preço depois). */
@@ -259,20 +229,20 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       await actions.persist(actions.getItems().map((it) => (it.id === item.id ? updated : it)));
       highlight(item.id);
       playSound('remove');
-      respond(`${item.name}: agora são ${updated.quantity}`, 'info', `${item.name}, agora são ${updated.quantity}.`, true);
+      respond(`${item.name}: agora são ${updated.quantity}`, 'info', true);
       return;
     }
     await actions.removeItem(item, PHOTO_DELETE_MS);
     if (lastItemId.current === item.id) lastItemId.current = null;
     playSound('remove');
-    respond(`Tirei da lista: ${item.name}`, 'info', `Tirei ${item.name}.`, true);
+    respond(`Tirei da lista: ${item.name}`, 'info', true);
   };
 
   const undo = async () => {
     if (draftRef.current) {
       setDraft(null);
       playSound('remove');
-      respond('Cancelado.', 'info');
+      respond('Cancelado.');
       return;
     }
     const previous = undoStack.current.pop();
@@ -283,7 +253,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     actions.keepPhotos(previous);
     await actions.persist(previous);
     playSound('remove');
-    respond('Desfeito.', 'info');
+    respond('Desfeito.');
   };
 
   const notUnderstood = (text: string) => {
@@ -294,28 +264,17 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     respond(
       text.length > 40 ? 'Não percebi. Experimenta: «Arroz 2500».' : `Não percebi «${text}». Experimenta: «Arroz 2500».`,
       'error',
-      'Não percebi.',
     );
   };
 
   const close = async (thenCheck: boolean) => {
     if (draftRef.current) await commitDraft();
-    turn.cancel();
+    talk.cancel();
     visibleRef.current = false;
     setVisible(false);
     setMenu(false);
     setEditing(false);
     playSound('smartOff');
-    const list = actions.getItems();
-    if (list.length && prefsRef.current.voiceReplies) {
-      void speechOut.say(
-        thenCheck
-          ? 'Vamos conferir.'
-          : `Até já! Tens ${plural(list.length, 'produto', 'produtos')}, ${spokenKz(totalOf(list))}.`,
-      );
-    } else {
-      void speechOut.stop();
-    }
     if (thenCheck) onCheck();
   };
 
@@ -333,10 +292,10 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         unknownCount.current = 0;
         if (draftRef.current) await commitDraft();
         if (command.price === null) {
-          // Só o nome: perguntar o preço
+          // Só o nome: falta o preço
           setDraft({ name: command.name, quantity: command.quantity });
           playSound('ask');
-          respond(`${command.name}: qual é o preço?`, 'info', `${command.name}. Qual é o preço?`);
+          respond(`${command.name}: qual é o preço?`);
           return;
         }
         await addItem(command.name, command.price, command.quantity);
@@ -359,16 +318,16 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         pushUndo();
         const updated = { ...target, price: command.price };
         await actions.persist(actions.getItems().map((item) => (item.id === target.id ? updated : item)));
-        afterChange(updated, `${target.name} — ${formatKz(command.price)}`, `${target.name}, ${spokenKz(command.price)}.`);
+        afterChange(updated, `${target.name} — ${formatKz(command.price)}`);
         return;
       }
 
       case 'quantity': {
         const pending = draftRef.current;
         if (pending && !command.target) {
-          const quantity = command.mode === 'set' ? command.value : pending.quantity + command.value;
-          setDraft({ ...pending, quantity: Math.max(1, quantity) });
-          respond(`${quantity} × ${pending.name}: qual é o preço?`, 'info', null);
+          const quantity = Math.max(1, command.mode === 'set' ? command.value : pending.quantity + command.value);
+          setDraft({ ...pending, quantity });
+          respond(`${quantity} × ${pending.name}: qual é o preço?`);
           return;
         }
         const target = command.target ? findItem(command.target).best : lastItem();
@@ -380,7 +339,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         const quantity = Math.max(1, command.mode === 'set' ? command.value : target.quantity + command.value);
         const updated = { ...target, quantity };
         await actions.persist(actions.getItems().map((item) => (item.id === target.id ? updated : item)));
-        afterChange(updated, `${target.name}: ${plural(quantity, 'unidade', 'unidades')}`, `${target.name}, ${quantity}.`);
+        afterChange(updated, `${target.name}: ${plural(quantity, 'unidade', 'unidades')}`);
         return;
       }
 
@@ -409,15 +368,11 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
           const candidates = match.ambiguous.slice(0, 3);
           askWhich.current = { candidates, quantity: command.quantity };
           playSound('ask');
-          respond(
-            `Qual? ${candidates.map((item, i) => `${i + 1}: ${item.name}`).join(' · ')}`,
-            'info',
-            `Qual? ${candidates.map((item) => item.name).join(', ou ')}?`,
-          );
+          respond(`Qual? ${candidates.map((item, i) => `${i + 1}: ${item.name}`).join(' · ')}`);
         } else {
           flash('error');
           playSound('notUnderstood');
-          respond(`Não encontrei «${target.query}» na lista.`, 'warning', 'Não encontrei esse produto.');
+          respond(`Não encontrei «${target.query}» na lista.`, 'warning');
         }
         return;
       }
@@ -431,56 +386,30 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         const spent = totalOf(list);
         const left = budget ? budget - spent : null;
         const extra =
-          left === null ? '' : left >= 0 ? ` Ainda podes gastar ${spokenKz(left)}.` : ` Passaste o orçamento em ${spokenKz(-left)}.`;
-        respond(
-          `Total: ${formatKz(spent)} · ${plural(list.length, 'produto', 'produtos')}`,
-          'info',
-          `Estás em ${spokenKz(spent)}.${extra}`,
-        );
+          left === null ? '' : left >= 0 ? ` · Ainda podes gastar ${formatKz(left)}` : ` · Passaste ${formatKz(-left)}`;
+        respond(`Total: ${formatKz(spent)} · ${plural(list.length, 'produto', 'produtos')}${extra}`);
         return;
       }
 
-      case 'count': {
-        const list = actions.getItems();
-        const units = list.reduce((sum, item) => sum + item.quantity, 0);
-        const text =
-          units === list.length
-            ? `Tens ${plural(list.length, 'produto', 'produtos')}.`
-            : `Tens ${plural(list.length, 'produto', 'produtos')}, ${plural(units, 'unidade', 'unidades')}.`;
-        respond(text, 'info');
-        return;
-      }
-
+      case 'count':
       case 'summary': {
         const list = actions.getItems();
-        if (!list.length) {
-          respond('A lista ainda está vazia.', 'info');
-          return;
-        }
-        const spoken = list
-          .slice(0, 10)
-          .map((item) => `${item.quantity > 1 ? `${item.quantity} ` : ''}${item.name}${item.price ? `, ${spokenKz(item.price * item.quantity)}` : ''}`)
-          .join('. ');
+        const units = list.reduce((sum, item) => sum + item.quantity, 0);
         respond(
-          `${plural(list.length, 'produto', 'produtos')} · ${formatKz(totalOf(list))}`,
-          'info',
-          `${spoken}${list.length > 10 ? '. E mais.' : '.'} Total: ${spokenKz(totalOf(list))}.`,
+          units === list.length
+            ? `Tens ${plural(list.length, 'produto', 'produtos')} · ${formatKz(totalOf(list))}`
+            : `Tens ${plural(list.length, 'produto', 'produtos')} (${plural(units, 'unidade', 'unidades')}) · ${formatKz(totalOf(list))}`,
         );
         return;
       }
 
       case 'pause':
-        autoBlocked.current = true;
-        respond('Em pausa. Toca no agente para continuar.', 'info', null);
+        respond('Quando quiseres, segura o botão e fala.');
         return;
 
       case 'help':
         setForceHints(true);
-        respond(
-          'Diz o produto e o preço. Para tirar: «tira o arroz». Para sair: «terminar».',
-          'info',
-          'Diz o produto e o preço, por exemplo: arroz, dois mil e quinhentos. Para tirar, diz: tira o arroz. Para sair, diz: terminar.',
-        );
+        respond('Segura o botão, diz o produto e o preço e solta. Para tirar: «tira o arroz».');
         return;
 
       case 'close':
@@ -497,11 +426,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     }
   };
 
-  const handleUtterance = async (text: string) => {
-    const raw = text.trim();
-    if (!raw) return;
-    setHeard(raw);
-
+  const handleUtterance = async (raw: string) => {
     // Resposta a "Qual?" (vários produtos parecidos)
     const question = askWhich.current;
     if (question) {
@@ -516,12 +441,11 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         return;
       }
     }
-
     await run(interpret(raw), raw);
   };
-  /** Só o preço (tocou no campo "Preço"): qualquer número dito é o preço. */
+
+  /** Segurou no campo "Preço": qualquer número dito é o preço. */
   const handlePrice = async (text: string) => {
-    setHeard(text);
     const command = interpret(text);
     const price =
       command.type === 'price' ? command.price : command.type === 'add' && command.price ? command.price : onlyNumber(text);
@@ -531,12 +455,11 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     }
     playSound('notUnderstood');
     flash('error');
-    respond('Não percebi o preço. Diz, por exemplo: «dois mil e quinhentos».', 'error', 'Não percebi o preço.');
+    respond('Não percebi o preço. Diz, por exemplo: «dois mil e quinhentos».', 'error');
   };
 
-  /** Só o nome (tocou no campo "Produto"): substitui o nome do rascunho. */
+  /** Segurou no campo "Produto": substitui o nome do rascunho. */
   const handleName = async (text: string) => {
-    setHeard(text);
     const command = interpret(text);
     if (command.type === 'add') {
       setDraft(null);
@@ -545,61 +468,50 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     }
     const name = text.trim().replace(/[.!?]+$/, '');
     const pending = draftRef.current;
-    setDraft({ name: name.charAt(0).toLocaleUpperCase('pt') + name.slice(1), quantity: pending?.quantity ?? 1 });
+    const capitalized = name.charAt(0).toLocaleUpperCase('pt') + name.slice(1);
+    setDraft({ name: capitalized, quantity: pending?.quantity ?? 1 });
     playSound('ask');
-    respond(`${name}: qual é o preço?`, 'info', `${name}. Qual é o preço?`);
+    respond(`${capitalized}: qual é o preço?`);
   };
 
-  /** Depois de responder, volta a ouvir sozinho (se o sistema deixar). */
-  const listenAgain = async () => {
-    await speechDone.current;
-    await new Promise((resolve) => setTimeout(resolve, RELISTEN_DELAY_MS));
-    if (!visibleRef.current || menuOpenRef.current || autoBlocked.current || autoRefused.current) return;
-    if (!prefsRef.current.autoListen || emptyTurns.current >= 2) return;
-    turn.listen('any', { auto: true });
+  /** Uma frase (ou ordem escrita). */
+  const handle = async (text: string, mode: TalkMode) => {
+    const raw = text.trim();
+    if (!raw) return;
+    setHeard(raw);
+    if (mode === 'price') await handlePrice(raw);
+    else if (mode === 'name') await handleName(raw);
+    else await handleUtterance(raw);
   };
 
-  const onPhrase = async (text: string, mode: TurnMode, auto: boolean) => {
+  // O microfone entrega sempre à versão mais recente
+  // eslint-disable-next-line react-hooks/refs
+  resultRef.current = ({ text, mode, tap }) => {
     if (!visibleRef.current) return;
     if (!text) {
-      emptyTurns.current += 1;
-      if (auto && emptyTurns.current < 2) {
-        void listenAgain();
-        return;
-      }
-      respond(auto ? 'Toca no agente quando quiseres falar.' : 'Não ouvi nada. Toca no agente e fala.', 'info', null);
+      flash('error');
+      respond(
+        tap ? 'Segura o botão enquanto falas e solta no fim.' : 'Não ouvi nada. Segura, fala e só depois solta.',
+        'warning',
+      );
       return;
     }
-    emptyTurns.current = 0;
-    if (mode === 'price') await handlePrice(text);
-    else if (mode === 'name') await handleName(text);
-    else await handleUtterance(text);
-    void listenAgain();
+    void handle(text, mode);
   };
 
-  // O motor de voz chama sempre a versão mais recente
-  // eslint-disable-next-line react-hooks/refs
-  phraseRef.current = (text, mode, auto) => void onPhrase(text, mode, auto);
-  // eslint-disable-next-line react-hooks/refs
-  refusedRef.current = () => {
-    // Este telemóvel só liga o microfone com um toque (iPhone): não insistir nesta sessão.
-    // A resposta no ecrã fica; o estado no topo e o microfone no agente pedem o toque.
-    autoRefused.current = true;
+  // ── Segurar e falar ────────────────────────────────────────────────────
+  const hold = (mode: TalkMode = 'any') => {
+    tick();
+    talk.press(mode);
   };
 
   // ── Abrir ──────────────────────────────────────────────────────────────
   useImperativeHandle(ref, () => ({
     open: () => {
       if (visibleRef.current) return;
-      // Tudo dentro do toque: som, voz e microfone (regras do iPhone)
       playSound('smartOn');
       unlock(['beep', 'remove', 'notUnderstood', 'ask', 'smartOff']);
-      speechOut.warmUp();
-      autoBlocked.current = false;
-      autoRefused.current = false;
-      emptyTurns.current = 0;
       visibleRef.current = true;
-      menuOpenRef.current = false;
 
       const list = actions.getItems();
       const spent = totalOf(list);
@@ -611,90 +523,71 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       setDraft(null);
       setHeard('');
       setEditing(false);
-      setMenu(false);
-      setForceHints(false);
+      setMenuOpen(false);
+      setForceHints(!prefsRef.current.introSeen);
       setVisible(true);
-
-      if (!prefsRef.current.introSeen && prefsRef.current.voiceReplies) {
-        // 1.ª vez: apresenta-se e só depois ouve
-        updatePrefs({ introSeen: true });
-        respond(
-          'Olá! Diz o produto e o preço.',
-          'info',
-          'Olá! Diz o produto e o preço. Por exemplo: arroz, dois mil e quinhentos.',
-        );
-        void listenAgain();
-      } else {
-        if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
-        respond('Diz o produto e o preço.', 'info', null);
-        turn.listen('any');
-      }
+      if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
+      respond('Segura o botão, diz o produto e o preço e solta.');
     },
   }));
-
-  /** Tocar no agente: a ouvir → termina a frase já; parado → ouve (e volta a ouvir sozinho). */
-  const onOrbPress = (mode: TurnMode = 'any') => {
-    if (turn.state === 'listening' || turn.state === 'hearing') {
-      // Tocou num campo antes de falar: passa a ouvir só esse campo
-      if (mode !== 'any' && turn.mode !== mode && !turn.interim) {
-        turn.switchMode(mode);
-        return;
-      }
-      turn.finish();
-      return;
-    }
-    if (turn.state === 'starting' || turn.state === 'processing') return;
-    autoBlocked.current = false;
-    emptyTurns.current = 0;
-    turn.listen(mode);
-  };
 
   // ── Ecrã ───────────────────────────────────────────────────────────────
   if (!visible) return null;
 
   const hasItems = items.length > 0;
-  const listening = turn.state === 'listening' || turn.state === 'hearing';
-  const turnMood: OrbMood =
-    turn.state === 'hearing'
-      ? 'hearing'
-      : turn.state === 'listening'
-        ? 'listening'
-        : turn.state === 'starting' || turn.state === 'processing'
-          ? 'thinking'
-          : speaking
-            ? 'speaking'
-            : 'ready';
-  const mood = transientMood ?? turnMood;
-  const orbSize = hasItems ? 84 : Math.round(Math.min(width * 0.62, height * 0.34, 280));
+  const recording = talk.state === 'recording';
+  const talkMood: OrbMood = recording
+    ? 'recording'
+    : talk.state === 'finishing'
+      ? 'thinking'
+      : 'ready';
+  const mood = transientMood ?? talkMood;
+  const orbSize = hasItems ? 96 : Math.round(Math.min(width * 0.56, height * 0.3, 240));
   const showHints = prefs.showHints || forceHints;
-  const orbLabel = listening ? 'Terminar a frase' : 'Falar';
-  const status =
-    turn.state === 'starting'
-      ? 'A ligar o microfone…'
-      : listening
-        ? turn.mode === 'price'
-          ? 'Diz o preço'
-          : turn.mode === 'name'
-            ? 'Diz o nome'
-            : 'A ouvir'
-        : turn.state === 'processing'
-          ? 'A pensar…'
-          : speaking
-            ? 'A responder'
-            : 'Toca no agente para falar';
+  const status = recording
+    ? talk.live
+      ? talk.mode === 'price'
+        ? 'A ouvir o preço… solta para escrever'
+        : talk.mode === 'name'
+          ? 'A ouvir o nome… solta para escrever'
+          : 'A ouvir… solta para escrever'
+      : 'A ligar o microfone…'
+    : talk.state === 'finishing'
+      ? 'A escrever…'
+      : 'Segura o botão e fala';
 
-  // Avisos do microfone têm prioridade sobre a última resposta
-  const shown = turn.error ? { text: turn.error, tone: 'error' as const, undoable: false } : reply;
+  const shown = talk.error ? { text: talk.error, tone: 'error' as const, undoable: false } : reply;
   const caption = (
     <SmartCaption
-      interim={turn.interim}
+      interim={recording || talk.state === 'finishing' ? talk.text : ''}
       heard={heard}
-      reply={shown.text}
+      reply={recording ? '' : shown.text}
       tone={shown.tone}
-      centered={!hasItems}
-      onUndo={shown.undoable ? () => void undo() : undefined}
+      centered
+      onUndo={shown.undoable && !recording ? () => void undo() : undefined}
     />
   );
+  const orb = (
+    <AgentOrb
+      mood={mood}
+      size={orbSize}
+      pulseKey={talk.text}
+      onPressIn={() => hold('any')}
+      onPressOut={talk.release}
+      accessibilityLabel="Segurar para falar"
+      accessibilityHint="Segura, diz o produto e o preço e solta"
+    />
+  );
+  const draftCard = draft ? (
+    <SmartDraft
+      name={draft.name}
+      quantity={draft.quantity}
+      price={null}
+      listening={recording ? talk.mode : null}
+      onHold={(field) => hold(field)}
+      onRelease={talk.release}
+    />
+  ) : null;
 
   return (
     <Modal
@@ -710,7 +603,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         <View style={styles.top}>
           <TopButton icon="close" label="Fechar o modo inteligente" onPress={() => void close(false)} />
           <View style={styles.status} accessibilityLiveRegion="polite">
-            <View style={[styles.dot, { backgroundColor: listening ? SMART.live : SMART.textFaint }]} />
+            <View style={[styles.dot, { backgroundColor: recording && talk.live ? SMART.live : SMART.textFaint }]} />
             <Text style={styles.statusText} numberOfLines={1}>
               {status}
             </Text>
@@ -727,17 +620,18 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
           <TopButton icon="ellipsis-horizontal" label="Mais opções" active={menuOpen} onPress={() => setMenu(!menuOpen)} />
         </View>
 
-        {/* Total sempre à vista */}
-        {hasItems ? (
-          <View style={styles.summary} accessible accessibilityLabel={`Total ${formatKz(total)}, ${plural(items.length, 'produto', 'produtos')}`}>
-            <Text style={styles.total}>{formatKz(total)}</Text>
-            <Text style={styles.count}>{plural(items.length, 'produto', 'produtos')}</Text>
-            {budget ? <BudgetBar total={total} budget={budget} /> : null}
-          </View>
-        ) : null}
-
         {hasItems ? (
           <>
+            {/* Total sempre à vista */}
+            <View
+              style={styles.summary}
+              accessible
+              accessibilityLabel={`Total ${formatKz(total)}, ${plural(items.length, 'produto', 'produtos')}`}
+            >
+              <Text style={styles.total}>{formatKz(total)}</Text>
+              <Text style={styles.count}>{plural(items.length, 'produto', 'produtos')}</Text>
+              {budget ? <BudgetBar total={total} budget={budget} /> : null}
+            </View>
             <View style={styles.flex}>
               <SmartItemList
                 items={items}
@@ -751,58 +645,29 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
                 onRemove={(item) => void removeOne(item)}
               />
             </View>
-            {draft ? (
-              <SmartDraft
-                name={draft.name}
-                quantity={draft.quantity}
-                price={null}
-                listening={listening ? turn.mode : null}
-                onListenName={() => onOrbPress('name')}
-                onListenPrice={() => onOrbPress('price')}
-              />
-            ) : null}
-            <View style={styles.dock}>
-              <AgentOrb mood={mood} size={orbSize} pulseKey={turn.interim} onPress={() => onOrbPress()} accessibilityLabel={orbLabel} />
-              <View style={styles.flex}>{caption}</View>
-            </View>
+            {draftCard}
+            <View style={styles.captionDock}>{caption}</View>
+            <View style={styles.orbDock}>{orb}</View>
             {showHints ? <SmartHints compact /> : null}
           </>
         ) : (
           <View style={styles.empty}>
-            <AgentOrb mood={mood} size={orbSize} pulseKey={turn.interim} onPress={() => onOrbPress()} accessibilityLabel={orbLabel} />
+            {orb}
             {caption}
-            {draft ? (
-              <View style={styles.draftEmpty}>
-                <SmartDraft
-                  name={draft.name}
-                  quantity={draft.quantity}
-                  price={null}
-                  listening={listening ? turn.mode : null}
-                  onListenName={() => onOrbPress('name')}
-                  onListenPrice={() => onOrbPress('price')}
-                />
-              </View>
-            ) : null}
+            {draftCard ? <View style={styles.draftEmpty}>{draftCard}</View> : null}
             {showHints ? <SmartHints /> : null}
           </View>
         )}
 
         {menuOpen ? (
           <SmartMenu
-            autoListen={prefs.autoListen}
-            voiceReplies={prefs.voiceReplies}
             showHints={prefs.showHints}
             editing={editing}
             hasItems={hasItems}
             onCommand={(text) => {
               setMenu(false);
-              void onPhrase(text, 'any', false);
+              void handle(text, 'any');
             }}
-            onToggleAuto={(value) => {
-              autoBlocked.current = false;
-              updatePrefs({ autoListen: value });
-            }}
-            onToggleVoice={(value) => updatePrefs({ voiceReplies: value })}
             onToggleHints={(value) => {
               setForceHints(false);
               updatePrefs({ showHints: value });
@@ -845,15 +710,16 @@ const styles = StyleSheet.create({
   top: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12 },
   status: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: SMART.textMuted },
+  statusText: { fontSize: 13, lineHeight: 18, fontWeight: '600', color: SMART.textMuted, flexShrink: 1 },
   summary: { alignItems: 'center', paddingHorizontal: 16, gap: 2 },
-  total: { fontSize: 34, lineHeight: 40, fontWeight: '800', color: SMART.text, fontVariant: ['tabular-nums'] },
+  total: { fontSize: 32, lineHeight: 38, fontWeight: '800', color: SMART.text, fontVariant: ['tabular-nums'] },
   count: { fontSize: 13, lineHeight: 18, color: SMART.textMuted },
   budget: { width: '100%', maxWidth: 360, gap: 4, marginTop: 6, alignItems: 'center' },
   track: { width: '100%', height: 6, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.12)', overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 3 },
   budgetText: { fontSize: 13, lineHeight: 18, color: SMART.textMuted, fontVariant: ['tabular-nums'] },
-  dock: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12 },
+  captionDock: { paddingHorizontal: 16 },
+  orbDock: { alignItems: 'center', paddingVertical: 4 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingBottom: 24 },
   draftEmpty: { alignSelf: 'stretch' },
 });

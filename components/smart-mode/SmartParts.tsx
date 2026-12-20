@@ -82,24 +82,24 @@ export function SmartCaption({
 // ── Rascunho: o produto que está a ser dito, com os "campos" a encher ───────
 
 /**
- * O produto a meio: nome já dito, falta o preço. Cada campo é também um botão:
- * tocar em "Preço" e dizer o valor nunca é confundido com um nome (e vice-versa).
+ * O produto a meio: nome já dito, falta o preço. Cada campo é também um botão de segurar:
+ * segurar em "Preço" e dizer o valor nunca é confundido com um nome (e vice-versa).
  */
 export function SmartDraft({
   name,
   quantity,
   price,
   listening,
-  onListenName,
-  onListenPrice,
+  onHold,
+  onRelease,
 }: {
   name: string;
   quantity: number;
   price: number | null;
   /** Campo a ser ditado agora. */
   listening: 'any' | 'name' | 'price' | null;
-  onListenName: () => void;
-  onListenPrice: () => void;
+  onHold: (field: 'name' | 'price') => void;
+  onRelease: () => void;
 }) {
   return (
     <Animated.View entering={FadeInDown.duration(220)} exiting={FadeOut.duration(160)} style={styles.draft}>
@@ -108,8 +108,9 @@ export function SmartDraft({
         label="Produto"
         value={quantity > 1 ? `${quantity} × ${name}` : name}
         active={listening === 'name'}
-        onPress={onListenName}
-        accessibilityLabel={`Produto: ${name}. Toca para dizer outro nome`}
+        onPressIn={() => onHold('name')}
+        onPressOut={onRelease}
+        accessibilityLabel={`Produto: ${name}. Segura e diz outro nome`}
       />
       <View style={styles.draftDivider} />
       <Field
@@ -118,8 +119,9 @@ export function SmartDraft({
         value={price ? formatKz(price) : null}
         waiting
         active={listening === 'price'}
-        onPress={onListenPrice}
-        accessibilityLabel="Preço em falta. Toca e diz só o preço"
+        onPressIn={() => onHold('price')}
+        onPressOut={onRelease}
+        accessibilityLabel="Preço em falta. Segura e diz só o preço"
       />
     </Animated.View>
   );
@@ -131,7 +133,8 @@ function Field({
   value,
   waiting,
   active,
-  onPress,
+  onPressIn,
+  onPressOut,
   accessibilityLabel,
 }: {
   icon: IconName;
@@ -139,12 +142,16 @@ function Field({
   value: string | null;
   waiting?: boolean;
   active?: boolean;
-  onPress: () => void;
+  onPressIn: () => void;
+  onPressOut: () => void;
   accessibilityLabel: string;
 }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
+      unstable_pressDelay={0}
+      pressRetentionOffset={{ top: 300, bottom: 300, left: 300, right: 300 }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       style={({ pressed }) => [styles.field, active && styles.fieldActive, pressed && styles.pressed]}
@@ -159,7 +166,7 @@ function Field({
           {value}
         </Text>
       ) : waiting ? (
-        <BlinkingCursor hint={active ? 'a ouvir…' : 'diz ou toca aqui'} />
+        <BlinkingCursor hint={active ? 'a ouvir…' : 'segura e diz'} />
       ) : null}
     </Pressable>
   );
@@ -184,6 +191,7 @@ function BlinkingCursor({ hint }: { hint: string }) {
 // ── Dicas mínimas ─────────────────────────────────────────────────────────
 
 const HINTS: { icon: IconName; text: string }[] = [
+  { icon: 'hand-left-outline', text: 'Segura, fala e solta' },
   { icon: 'add-circle-outline', text: 'Arroz 2500' },
   { icon: 'layers-outline', text: '3 latas de atum a 800' },
   { icon: 'remove-circle-outline', text: 'Tira o arroz' },
@@ -193,7 +201,7 @@ const HINTS: { icon: IconName; text: string }[] = [
 ];
 
 export function SmartHints({ compact }: { compact?: boolean }) {
-  const hints = compact ? HINTS.filter((_, i) => i !== 1 && i !== 4) : HINTS;
+  const hints = compact ? HINTS.filter((_, i) => i !== 2 && i !== 5) : HINTS;
   return (
     <Animated.View
       entering={FadeIn.duration(200)}
@@ -204,7 +212,7 @@ export function SmartHints({ compact }: { compact?: boolean }) {
       {hints.map((hint) => (
         <View key={hint.text} style={styles.hint}>
           <Ionicons name={hint.icon} size={14} color={SMART.textMuted} />
-          <Text style={styles.hintText}>«{hint.text}»</Text>
+          <Text style={styles.hintText}>{hint.icon === 'hand-left-outline' ? hint.text : `«${hint.text}»`}</Text>
         </View>
       ))}
     </Animated.View>
@@ -241,27 +249,19 @@ export function TopButton({
 // ── Menu escondido (⋯) ─────────────────────────────────────────────────────
 
 export function SmartMenu({
-  autoListen,
-  voiceReplies,
   showHints,
   editing,
   hasItems,
   onCommand,
-  onToggleAuto,
-  onToggleVoice,
   onToggleHints,
   onToggleEdit,
   onCheck,
   onClose,
 }: {
-  autoListen: boolean;
-  voiceReplies: boolean;
   showHints: boolean;
   editing: boolean;
   hasItems: boolean;
   onCommand: (text: string) => void;
-  onToggleAuto: (value: boolean) => void;
-  onToggleVoice: (value: boolean) => void;
   onToggleHints: (value: boolean) => void;
   onToggleEdit: () => void;
   onCheck: () => void;
@@ -303,8 +303,6 @@ export function SmartMenu({
             <Ionicons name="arrow-up" size={22} color="#03122B" />
           </Pressable>
         </View>
-        <MenuSwitch icon="mic-outline" label="Ouvir sem tocar" value={autoListen} onChange={onToggleAuto} />
-        <MenuSwitch icon="volume-high-outline" label="Respostas por voz" value={voiceReplies} onChange={onToggleVoice} />
         <MenuSwitch icon="bulb-outline" label="Mostrar dicas" value={showHints} onChange={onToggleHints} />
         {hasItems ? (
           <MenuRow icon={editing ? 'checkmark' : 'create-outline'} label={editing ? 'Terminar edição' : 'Editar a lista'} onPress={onToggleEdit} />

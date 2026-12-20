@@ -72,7 +72,8 @@ export function TextField({
           accessibilityLabel={inputProps.accessibilityLabel ?? label}
           placeholderTextColor={theme.colors.textSubtle}
           selectionColor={theme.colors.primary}
-          style={[styles.input, money && styles.moneyInput]}
+          // O valor em letra grande; o placeholder fica em letra normal para caber em ecrãs estreitos
+          style={[styles.input, money && !!inputProps.value && styles.moneyInput]}
           {...(money && {
             keyboardType: 'decimal-pad' as const,
             inputMode: 'decimal' as const,
@@ -86,7 +87,8 @@ export function TextField({
             onBlur?.(event);
           }}
         />
-        {money ? <Text style={styles.unit}>Kz</Text> : null}
+        {/* "Kz" só com valor: sem valor, o placeholder ("Preço") cabe em campos estreitos */}
+        {money && !!inputProps.value ? <Text style={styles.unit}>Kz</Text> : null}
         {accessory}
       </View>
       {error ? (
@@ -122,6 +124,9 @@ const makeStyles = (t: Theme) =>
     fieldDisabled: { backgroundColor: t.colors.surfaceMuted },
     input: {
       flex: 1,
+      // Na web o <input> tem largura mínima própria e empurrava o microfone para fora do campo
+      minWidth: 0,
+      width: 0,
       alignSelf: 'stretch',
       ...t.type.body,
       color: t.colors.text,
@@ -131,7 +136,7 @@ const makeStyles = (t: Theme) =>
       outlineStyle: 'none',
     } as never,
     moneyInput: { ...t.type.subtitle, fontVariant: ['tabular-nums'] },
-    unit: { ...t.type.bodyStrong, color: t.colors.textMuted, paddingRight: t.space.sm },
+    unit: { ...t.type.bodyStrong, color: t.colors.textMuted, paddingRight: t.space.sm, flexShrink: 0 },
     messageRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     message: { ...t.type.caption, color: t.colors.textMuted },
     errorText: { color: t.colors.danger },
