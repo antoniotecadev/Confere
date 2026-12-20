@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 const CARTS_STORAGE_KEY = '@confere:carts';
 
@@ -92,7 +93,7 @@ export const CartsStorage = {
       // Eliminar fotos físicas dos produtos deste carrinho
       if (cartToDelete && cartToDelete.items) {
         for (const item of cartToDelete.items) {
-          if (item.imageUri) {
+          if (Platform.OS !== 'web' && item.imageUri) {
             try {
               // Verificar se o arquivo existe antes de tentar deletar
               const photo = new File(item.imageUri);

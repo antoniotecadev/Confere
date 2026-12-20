@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import * as Crypto from 'expo-crypto';
 import * as Device from 'expo-device';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/services/secure-storage';
 import { Platform } from 'react-native';
 
 const USER_ID_KEY = '@confere_user_id';
@@ -66,8 +66,8 @@ class UserServiceClass {
     // Usar identificadores de hardware quando disponíveis
     if (Platform.OS === 'android') {
       return Device.osBuildId || Crypto.randomUUID();
-    } else if (Platform.OS === 'ios') {
-      // iOS não permite acesso ao UDID, usar identificador persistente
+    } else if (Platform.OS === 'ios' || Platform.OS === 'web') {
+      // iOS não permite acesso ao UDID e a web não tem ID de hardware: usar identificador persistente
       let deviceId = await SecureStore.getItemAsync('device_identifier');
       if (!deviceId) {
         deviceId = Crypto.randomUUID();

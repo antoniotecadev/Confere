@@ -1,6 +1,6 @@
 import { database } from '@/config/firebaseConfig';
 import NetInfo from '@react-native-community/netinfo';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/services/secure-storage';
 import { get, push, ref, serverTimestamp, set, update } from 'firebase/database';
 import { Alert } from 'react-native';
 import { getExpoPushToken } from './NotificationService';

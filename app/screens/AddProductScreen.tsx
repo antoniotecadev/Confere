@@ -32,12 +32,19 @@ import {
 } from "react-native";
 import MlkitOcr, { OcrBlock, OcrResult } from "rn-mlkit-ocr";
 
+import { useSpeechAvailable } from '@/hooks/use-speech-available';
+import { toPersistableImageUri } from '@/utils/persistable-image';
+
 interface ProductData {
   price: string;
   name: string;
 }
 
+// O OCR usa o ML Kit (Android/iOS); não existe implementação web
+const OCR_SUPPORTED = Platform.OS !== 'web';
+
 export default function AddProductScreen() {
+  const speechAvailable = useSpeechAvailable();
   const router = useRouter();
   const params = useLocalSearchParams();
   const { playBeepSound } = useAudioFeedback();
@@ -108,7 +115,7 @@ export default function AddProductScreen() {
   useEffect(() => {
     loadFavorites();
     loadCartData();
-    requestCameraPermissionOCR();
+    if (OCR_SUPPORTED) requestCameraPermissionOCR();
   }, []);
 
   const requestCameraPermissionOCR = async () => {
@@ -232,7 +239,7 @@ export default function AddProductScreen() {
       });
 
       if (!result.canceled && result.assets[0]) {
-        setImageUri(result.assets[0].uri);
+        setImageUri(await toPersistableImageUri(result.assets[0].uri));
       }
     } catch (error) {
       console.error("Erro ao tirar foto:", error);
@@ -253,7 +260,7 @@ export default function AddProductScreen() {
       });
 
       if (!result.canceled && result.assets[0]) {
-        setImageUri(result.assets[0].uri);
+        setImageUri(await toPersistableImageUri(result.assets[0].uri));
       }
     } catch (error) {
       console.error("Erro ao selecionar imagem:", error);
@@ -690,28 +697,30 @@ export default function AddProductScreen() {
         </View>
       )}
 
-      {/* Botão Toggle Câmera OCR */}
-      <View style={styles.ocrButtonContainer}>
-        <Pressable
-          style={[
-            styles.ocrToggleButton,
-            isCameraActive && styles.ocrToggleButtonActive,
-          ]}
-          onPress={toggleCamera}
-        >
-          <MaterialIcons
-            name={isCameraActive ? "close" : "document-scanner"}
-            size={22}
-            color="#FFFFFF"
-          />
-          <Text style={styles.ocrToggleText}>
-            {isCameraActive ? "Fechar Câmera" : "Escanear Etiqueta"}
-          </Text>
-        </Pressable>
-      </View>
+      {/* Botão Toggle Câmera OCR (só Android/iOS) */}
+      {OCR_SUPPORTED && (
+        <View style={styles.ocrButtonContainer}>
+          <Pressable
+            style={[
+              styles.ocrToggleButton,
+              isCameraActive && styles.ocrToggleButtonActive,
+            ]}
+            onPress={toggleCamera}
+          >
+            <MaterialIcons
+              name={isCameraActive ? "close" : "document-scanner"}
+              size={22}
+              color="#FFFFFF"
+            />
+            <Text style={styles.ocrToggleText}>
+              {isCameraActive ? "Fechar Câmera" : "Escanear Etiqueta"}
+            </Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Câmera OCR (quando ativa) */}
-      {isCameraActive && hasCameraPermission && (
+      {OCR_SUPPORTED && isCameraActive && hasCameraPermission && (
         <View style={styles.cameraContainer}>
           <CameraView style={styles.camera} facing="back" ref={cameraRef} />
 
@@ -997,17 +1006,19 @@ export default function AddProductScreen() {
           <Text style={styles.voiceError}>{voiceError}</Text>
         ) : null}
         <View style={styles.footerRow}>
-          {/* Microfone */}
-          <Pressable
-            style={[
-              styles.footerMicBtn,
-              voiceListening && styles.footerMicBtnActive,
-            ]}
-            onPressIn={startVoiceListening}
-            onPressOut={stopVoiceListening}
-          >
-            <MaterialIcons name="mic" size={24} color="#FFFFFF" />
-          </Pressable>
+          {/* Microfone (só se o dispositivo/browser suportar reconhecimento de voz) */}
+          {speechAvailable && (
+            <Pressable
+              style={[
+                styles.footerMicBtn,
+                voiceListening && styles.footerMicBtnActive,
+              ]}
+              onPressIn={startVoiceListening}
+              onPressOut={stopVoiceListening}
+            >
+              <MaterialIcons name="mic" size={24} color="#FFFFFF" />
+            </Pressable>
+          )}
           {/* Adicionar Produto */}
           <Pressable
             style={[

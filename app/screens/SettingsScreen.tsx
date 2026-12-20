@@ -6,6 +6,7 @@ import {
   ActivityIndicator,
   Alert,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -50,7 +51,9 @@ export default function SettingsScreen() {
     try {
       const result = await BackupService.createBackup();
       
-      if (result.success && result.filePath) {
+      if (result.success && Platform.OS === 'web') {
+        Alert.alert('Backup Criado', 'O ficheiro de backup foi descarregado para o teu computador/telemóvel.');
+      } else if (result.success && result.filePath) {
         Alert.alert(
           'Backup Criado',
           'O backup foi criado com sucesso. Desejas partilhar o arquivo?',

@@ -101,7 +101,10 @@ export const BackupService = {
       }
 
       // Ler arquivo usando a API legacy
-      const fileContent = await readAsStringAsync(result.assets[0].uri);
+      // Na web o DocumentPicker devolve um URL blob:, que se lê com fetch
+      const fileContent = Platform.OS === 'web'
+        ? await (await fetch(result.assets[0].uri)).text()
+        : await readAsStringAsync(result.assets[0].uri);
 
       const backupData: BackupData = JSON.parse(fileContent);
 

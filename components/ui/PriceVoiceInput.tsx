@@ -15,6 +15,8 @@ import {
     ViewStyle,
 } from "react-native";
 
+import { useSpeechAvailable } from '@/hooks/use-speech-available';
+
 // Extrai números/preços do texto falado
 export function extractPrice(text: string) {
     if (!text) return "";
@@ -80,6 +82,7 @@ export default function PriceVoiceInput({
     autoFocus,
     onSubmitEditing,
 }: PriceVoiceInputProps) {
+    const speechAvailable = useSpeechAvailable();
     const [listening, setListening] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -133,17 +136,19 @@ export default function PriceVoiceInput({
                     autoFocus={autoFocus}
                     onSubmitEditing={onSubmitEditing}
                 />
-                <Pressable
-                    style={[styles.micButton, listening && styles.micActive]}
-                    onPressIn={startListening}
-                    onPressOut={stopListening}
-                >
-                    {listening ? (
-                        <ActivityIndicator color="#fff" size="small" />
-                    ) : (
-                        <Ionicons name="mic" size={20} color="#fff" />
-                    )}
-                </Pressable>
+                {speechAvailable && (
+                    <Pressable
+                        style={[styles.micButton, listening && styles.micActive]}
+                        onPressIn={startListening}
+                        onPressOut={stopListening}
+                    >
+                        {listening ? (
+                            <ActivityIndicator color="#fff" size="small" />
+                        ) : (
+                            <Ionicons name="mic" size={20} color="#fff" />
+                        )}
+                    </Pressable>
+                )}
             </View>
             {listening && <Text style={styles.hint}>A ouvir... solte para parar</Text>}
             {error && <Text style={styles.error}>{error}</Text>}

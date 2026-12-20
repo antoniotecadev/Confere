@@ -29,7 +29,10 @@ import {
   View,
 } from 'react-native';
 
+import { useSpeechAvailable } from '@/hooks/use-speech-available';
+
 export default function CartScreen() {
+  const speechAvailable = useSpeechAvailable();
   const router = useRouter();
   const params = useLocalSearchParams();
   const [cartId, setCartId] = useState<string | undefined>(params.id as string | undefined);
@@ -255,7 +258,7 @@ export default function CartScreen() {
           setItems(updatedItems);
 
           // Deletar foto física se existir
-          if (itemToRemove?.imageUri) {
+          if (Platform.OS !== 'web' && itemToRemove?.imageUri) {
             try {
               const photo = new File(itemToRemove.imageUri);
               if (photo.exists) {
@@ -412,20 +415,24 @@ export default function CartScreen() {
         onSubmitEditing={handleConfirmNewItem}
       />
       <View style={styles.draftActions}>
-        <Pressable
-          style={[styles.draftMicBtn, draftListening && styles.draftMicBtnActive]}
-          onPressIn={startDraftListening}
-          onPressOut={stopDraftListening}
-        >
-          {draftListening
-            ? <ActivityIndicator color="#fff" size="small" />
-            : <Ionicons name="mic" size={20} color="#fff" />}
-        </Pressable>
-        <Text style={styles.draftMicHint}>
-          {draftListening
-            ? `A ouvir ${draftFocusedField === 'name' ? 'nome' : 'preço'}...`
-            : `Mic → ${draftFocusedField === 'name' ? 'nome' : 'preço'}`}
-        </Text>
+        {speechAvailable && (
+          <>
+            <Pressable
+              style={[styles.draftMicBtn, draftListening && styles.draftMicBtnActive]}
+              onPressIn={startDraftListening}
+              onPressOut={stopDraftListening}
+            >
+              {draftListening
+                ? <ActivityIndicator color="#fff" size="small" />
+                : <Ionicons name="mic" size={20} color="#fff" />}
+            </Pressable>
+            <Text style={styles.draftMicHint}>
+              {draftListening
+                ? `A ouvir ${draftFocusedField === 'name' ? 'nome' : 'preço'}...`
+                : `Mic → ${draftFocusedField === 'name' ? 'nome' : 'preço'}`}
+            </Text>
+          </>
+        )}
         <Pressable style={styles.draftConfirmBtn} onPress={handleConfirmNewItem}>
           <Ionicons name="checkmark" size={18} color="#fff" />
           <Text style={styles.draftConfirmText}>Adicionar</Text>
@@ -501,15 +508,17 @@ export default function CartScreen() {
                 autoFocus
                 onSubmitEditing={handleConfirmInlinePrice}
               />
-              <Pressable
-                style={[styles.draftMicBtn, inlinePriceMic && styles.draftMicBtnActive]}
-                onPressIn={startInlinePriceMic}
-                onPressOut={stopInlinePriceMic}
-              >
-                {inlinePriceMic
-                  ? <ActivityIndicator color="#fff" size="small" />
-                  : <Ionicons name="mic" size={18} color="#fff" />}
-              </Pressable>
+              {speechAvailable && (
+                <Pressable
+                  style={[styles.draftMicBtn, inlinePriceMic && styles.draftMicBtnActive]}
+                  onPressIn={startInlinePriceMic}
+                  onPressOut={stopInlinePriceMic}
+                >
+                  {inlinePriceMic
+                    ? <ActivityIndicator color="#fff" size="small" />
+                    : <Ionicons name="mic" size={18} color="#fff" />}
+                </Pressable>
+              )}
               <Pressable style={styles.inlineConfirmBtn} onPress={handleConfirmInlinePrice}>
                 <Ionicons name="checkmark" size={22} color="#FFFFFF" />
               </Pressable>

@@ -19,6 +19,8 @@ import {
   View,
 } from 'react-native';
 
+import { toPersistableImageUri } from '@/utils/persistable-image';
+
 export default function ComparisonScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -152,7 +154,8 @@ export default function ComparisonScreen() {
       });
 
       if (!result.canceled && result.assets[0]) {
-        const newPhotos = [...receiptPhotos, result.assets[0].uri];
+        // Talões precisam de mais resolução para continuarem legíveis
+        const newPhotos = [...receiptPhotos, await toPersistableImageUri(result.assets[0].uri, 1024)];
         setReceiptPhotos(newPhotos);
         await updateComparisonPhotos(newPhotos);
       }
@@ -177,7 +180,8 @@ export default function ComparisonScreen() {
       });
 
       if (!result.canceled && result.assets[0]) {
-        const newPhotos = [...receiptPhotos, result.assets[0].uri];
+        // Talões precisam de mais resolução para continuarem legíveis
+        const newPhotos = [...receiptPhotos, await toPersistableImageUri(result.assets[0].uri, 1024)];
         setReceiptPhotos(newPhotos);
         await updateComparisonPhotos(newPhotos);
       }

@@ -2,12 +2,20 @@ import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-naviga
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import 'react-native-reanimated';
 
 import { CartProvider } from '@/app/store/CartContext';
+import { WebAlertHost } from '@/components/web-alert-host';
 import { AudioFeedbackProvider } from '@/context/AudioFeedbackProvider';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { initNotifications } from '@/services/NotificationService';
+import { installWebAlert } from '@/utils/web-alert';
+
+// Na web, o Alert.alert do react-native-web não faz nada: substitui-o por um modal
+if (Platform.OS === 'web') {
+  installWebAlert();
+}
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();
@@ -36,6 +44,7 @@ export default function RootLayout() {
             <Stack.Screen name="admin" options={{ headerShown: false }} />
           </Stack>
           <StatusBar style="auto" />
+          {Platform.OS === 'web' && <WebAlertHost />}
         </ThemeProvider>
       </CartProvider>
     </AudioFeedbackProvider>

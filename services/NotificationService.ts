@@ -52,8 +52,11 @@ const MESSAGES: Record<keyof typeof IDS, { title: string; body: string }> = {
   },
 };
 
+// Na web não há notificações locais agendadas nem Expo Push Tokens
+const IS_WEB = Platform.OS === 'web';
+
 // ── Configura como as notificações aparecem quando a app está em primeiro plano
-Notifications.setNotificationHandler({
+if (!IS_WEB) Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldPlaySound: true,
     shouldSetBadge: false,
@@ -166,6 +169,7 @@ async function scheduleAll() {
 
 // ── Ponto de entrada principal — chamado no _layout.tsx ──────────────────────
 export async function initNotifications(): Promise<void> {
+  if (IS_WEB) return;
   try {
     // Verifica se já agendámos com esta versão
     const savedVersion = await AsyncStorage.getItem(SCHEDULED_VERSION_KEY);
@@ -188,12 +192,14 @@ export async function initNotifications(): Promise<void> {
 
 // ── Cancela tudo (usado em ecrã de definições se o utilizador quiser desligar)
 export async function disableNotifications(): Promise<void> {
+  if (IS_WEB) return;
   await cancelOurNotifications();
   await AsyncStorage.removeItem(SCHEDULED_VERSION_KEY);
 }
 
 // ── Reativa (após desligar)
 export async function enableNotifications(): Promise<void> {
+  if (IS_WEB) return;
   await AsyncStorage.removeItem(SCHEDULED_VERSION_KEY);
   await initNotifications();
 }
@@ -207,6 +213,7 @@ const EXPO_PUSH_API_URL = 'https://exp.host/--/api/v2/push/send';
  * Retorna null se não for possível (emulador sem GMS, permissão negada, etc.)
  */
 export async function getExpoPushToken(): Promise<string | null> {
+  if (IS_WEB) return null;
   try {
     const { status } = await Notifications.getPermissionsAsync();
     if (status !== 'granted') {

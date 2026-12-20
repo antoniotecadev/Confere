@@ -9,7 +9,7 @@
  */
 
 import { auth } from '@/config/firebaseConfig';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/services/secure-storage';
 import { signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
 
 // ─── Chaves SecureStore ───────────────────────────────────────────────────────
