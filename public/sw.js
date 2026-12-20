@@ -65,6 +65,10 @@ async function networkFirst(request) {
     // Páginas com parâmetros (/carrinho/123) ou endereços antigos que o alojamento não conhece:
     // a página inicial carrega a mesma app e o router mostra o ecrã certo a partir do endereço
     if (response.status === 404) return (await cache.match('/')) || response;
+    // Alojamento sobrecarregado (429) ou com falha (5xx): a cópia guardada é melhor do que a página de erro
+    if (response.status === 429 || response.status >= 500) {
+      return (await cache.match(request, { ignoreSearch: true })) || (await cache.match('/')) || response;
+    }
     return response;
   } catch {
     // Sem rede: a página pedida, se estiver guardada; senão a página inicial, que carrega a mesma app
