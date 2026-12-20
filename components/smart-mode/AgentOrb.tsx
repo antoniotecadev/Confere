@@ -16,6 +16,8 @@ import Animated, {
 
 /** O que o agente está a fazer — muda a cor e o movimento. */
 export type OrbMood =
+  /** Microfone desligado, à espera de um toque. */
+  | 'ready'
   | 'idle'
   | 'listening'
   | 'hearing'
@@ -157,8 +159,10 @@ export function AgentOrb({ mood, size, pulseKey, onPress, accessibilityLabel }: 
   const palette = mood === 'success' ? 'success' : mood === 'error' ? 'error' : active ? 'active' : 'off';
   const core = size * 0.62;
   const icon =
-    mood === 'paused' || mood === 'blocked'
-      ? 'mic-off'
+    mood === 'ready'
+      ? 'mic'
+      : mood === 'paused' || mood === 'blocked'
+        ? 'mic-off'
       : mood === 'success'
         ? 'checkmark'
         : mood === 'error'

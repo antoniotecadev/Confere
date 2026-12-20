@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
 import { newItemId, totalOf, type useCartActions } from '@/hooks/use-cart-actions';
-import { useVoiceSession, type VoiceSessionState } from '@/hooks/use-voice-session';
+import { useVoiceTurn, type TurnMode } from '@/hooks/use-voice-turn';
 import { speechOut, spokenKz } from '@/services/speech-out';
 import type { CartItem } from '@/utils/carts-storage';
 import { formatKz } from '@/utils/price';
@@ -38,22 +38,14 @@ interface Draft {
   quantity: number;
 }
 
-/** Sem resposta depois de dizer só o nome: o produto entra sem preço. */
-const DRAFT_TIMEOUT_MS = 7000;
+/** Pausa entre a resposta e a próxima escuta (o som acabar). */
+const RELISTEN_DELAY_MS = 350;
 const KEEP_AWAKE_TAG = 'smart-mode';
 /** Fotos de produtos tirados por voz: há mais tempo para "desfaz". */
 const PHOTO_DELETE_MS = 120_000;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-const STATUS: Partial<Record<VoiceSessionState, string>> = {
-  starting: 'A ligar o microfone…',
-  listening: 'A ouvir',
-  hearing: 'A ouvir',
-  paused: 'Em pausa',
-  blocked: 'Toca no agente para falar',
-  error: 'Microfone indisponível',
-};
 
 /**
  * Modo inteligente: um "agente" de ecrã inteiro que regista os produtos por voz.
@@ -98,8 +90,24 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     () => false,
   );
 
-  const handleRef = useRef<(text: string) => void>(() => {});
-  const session = useVoiceSession((text) => handleRef.current(text));
+  /** O modo está aberto (para continuações assíncronas). */
+  const visibleRef = useRef(false);
+  const menuOpenRef = useRef(false);
+  /** Não voltar a ouvir sozinho (o sistema pediu um toque, ou a pessoa disse "pausa"). */
+  const autoBlocked = useRef(false);
+  /** Vezes seguidas sem ouvir nada: à 2.ª, parar e esperar um toque. */
+  const emptyTurns = useRef(0);
+  /** O sistema recusou ouvir sem toque: nesta sessão, cada frase começa com um toque. */
+  const autoRefused = useRef(false);
+  /** Fim da última resposta falada (só se volta a ouvir depois). */
+  const speechDone = useRef<Promise<void>>(Promise.resolve());
+
+  const phraseRef = useRef<(text: string, mode: TurnMode, auto: boolean) => void>(() => {});
+  const refusedRef = useRef<() => void>(() => {});
+  const turn = useVoiceTurn({
+    onPhrase: (text, mode, auto) => phraseRef.current(text, mode, auto),
+    onRefused: () => refusedRef.current(),
+  });
 
   // ── Preferências ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -136,6 +144,12 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   );
 
   // ── Retorno: legenda, voz, agente ──────────────────────────────────────
+  const setMenu = (open: boolean) => {
+    menuOpenRef.current = open;
+    if (open) turn.cancel();
+    setMenuOpen(open);
+  };
+
   const setDraft = (next: Draft | null) => {
     draftRef.current = next;
     setDraftState(next);
@@ -144,7 +158,8 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   /** Mostra a resposta e (se ligado) di-la. `speech: null` = só escrita. */
   const respond = (text: string, tone: ReplyTone = 'info', speech: string | null = text, undoable = false) => {
     setReply({ text, tone, undoable });
-    if (speech && prefsRef.current.voiceReplies) void session.speak(speech);
+    // O microfone está sempre desligado aqui: a voz da app nunca é ouvida como ordem
+    speechDone.current = speech && prefsRef.current.voiceReplies ? speechOut.say(speech) : Promise.resolve();
   };
 
   const flash = (mood: OrbMood) => {
@@ -285,9 +300,10 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
   const close = async (thenCheck: boolean) => {
     if (draftRef.current) await commitDraft();
-    session.stop();
+    turn.cancel();
+    visibleRef.current = false;
     setVisible(false);
-    setMenuOpen(false);
+    setMenu(false);
     setEditing(false);
     playSound('smartOff');
     const list = actions.getItems();
@@ -454,7 +470,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       }
 
       case 'pause':
-        session.pause();
+        autoBlocked.current = true;
         respond('Em pausa. Toca no agente para continuar.', 'info', null);
         return;
 
@@ -503,27 +519,87 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
     await run(interpret(raw), raw);
   };
+  /** Só o preço (tocou no campo "Preço"): qualquer número dito é o preço. */
+  const handlePrice = async (text: string) => {
+    setHeard(text);
+    const command = interpret(text);
+    const price =
+      command.type === 'price' ? command.price : command.type === 'add' && command.price ? command.price : onlyNumber(text);
+    if (price && price > 0) {
+      await run({ type: 'price', price, correction: false }, text);
+      return;
+    }
+    playSound('notUnderstood');
+    flash('error');
+    respond('Não percebi o preço. Diz, por exemplo: «dois mil e quinhentos».', 'error', 'Não percebi o preço.');
+  };
+
+  /** Só o nome (tocou no campo "Produto"): substitui o nome do rascunho. */
+  const handleName = async (text: string) => {
+    setHeard(text);
+    const command = interpret(text);
+    if (command.type === 'add') {
+      setDraft(null);
+      await run(command, text);
+      return;
+    }
+    const name = text.trim().replace(/[.!?]+$/, '');
+    const pending = draftRef.current;
+    setDraft({ name: name.charAt(0).toLocaleUpperCase('pt') + name.slice(1), quantity: pending?.quantity ?? 1 });
+    playSound('ask');
+    respond(`${name}: qual é o preço?`, 'info', `${name}. Qual é o preço?`);
+  };
+
+  /** Depois de responder, volta a ouvir sozinho (se o sistema deixar). */
+  const listenAgain = async () => {
+    await speechDone.current;
+    await new Promise((resolve) => setTimeout(resolve, RELISTEN_DELAY_MS));
+    if (!visibleRef.current || menuOpenRef.current || autoBlocked.current || autoRefused.current) return;
+    if (!prefsRef.current.autoListen || emptyTurns.current >= 2) return;
+    turn.listen('any', { auto: true });
+  };
+
+  const onPhrase = async (text: string, mode: TurnMode, auto: boolean) => {
+    if (!visibleRef.current) return;
+    if (!text) {
+      emptyTurns.current += 1;
+      if (auto && emptyTurns.current < 2) {
+        void listenAgain();
+        return;
+      }
+      respond(auto ? 'Toca no agente quando quiseres falar.' : 'Não ouvi nada. Toca no agente e fala.', 'info', null);
+      return;
+    }
+    emptyTurns.current = 0;
+    if (mode === 'price') await handlePrice(text);
+    else if (mode === 'name') await handleName(text);
+    else await handleUtterance(text);
+    void listenAgain();
+  };
+
   // O motor de voz chama sempre a versão mais recente
   // eslint-disable-next-line react-hooks/refs
-  handleRef.current = (text) => void handleUtterance(text);
-
-  // Rascunho sem preço: espera enquanto a pessoa fala; depois entra sem preço
-  useEffect(() => {
-    if (!draft) return;
-    const timer = setTimeout(() => void commitDraft(), DRAFT_TIMEOUT_MS);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft, session.interim]);
+  phraseRef.current = (text, mode, auto) => void onPhrase(text, mode, auto);
+  // eslint-disable-next-line react-hooks/refs
+  refusedRef.current = () => {
+    // Este telemóvel só liga o microfone com um toque (iPhone): não insistir nesta sessão.
+    // A resposta no ecrã fica; o estado no topo e o microfone no agente pedem o toque.
+    autoRefused.current = true;
+  };
 
   // ── Abrir ──────────────────────────────────────────────────────────────
   useImperativeHandle(ref, () => ({
     open: () => {
-      if (visible) return;
+      if (visibleRef.current) return;
       // Tudo dentro do toque: som, voz e microfone (regras do iPhone)
       playSound('smartOn');
       unlock(['beep', 'remove', 'notUnderstood', 'ask', 'smartOff']);
       speechOut.warmUp();
-      session.start();
+      autoBlocked.current = false;
+      autoRefused.current = false;
+      emptyTurns.current = 0;
+      visibleRef.current = true;
+      menuOpenRef.current = false;
 
       const list = actions.getItems();
       const spent = totalOf(list);
@@ -535,68 +611,83 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       setDraft(null);
       setHeard('');
       setEditing(false);
-      setMenuOpen(false);
+      setMenu(false);
       setForceHints(false);
       setVisible(true);
 
-      if (!prefsRef.current.introSeen) {
+      if (!prefsRef.current.introSeen && prefsRef.current.voiceReplies) {
+        // 1.ª vez: apresenta-se e só depois ouve
         updatePrefs({ introSeen: true });
         respond(
           'Olá! Diz o produto e o preço.',
           'info',
           'Olá! Diz o produto e o preço. Por exemplo: arroz, dois mil e quinhentos.',
         );
+        void listenAgain();
       } else {
-        respond('Estou a ouvir.', 'info', null);
+        if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
+        respond('Diz o produto e o preço.', 'info', null);
+        turn.listen('any');
       }
     },
   }));
 
-  const toggleMic = () => {
-    if (speaking) {
-      void speechOut.stop();
+  /** Tocar no agente: a ouvir → termina a frase já; parado → ouve (e volta a ouvir sozinho). */
+  const onOrbPress = (mode: TurnMode = 'any') => {
+    if (turn.state === 'listening' || turn.state === 'hearing') {
+      // Tocou num campo antes de falar: passa a ouvir só esse campo
+      if (mode !== 'any' && turn.mode !== mode && !turn.interim) {
+        turn.switchMode(mode);
+        return;
+      }
+      turn.finish();
       return;
     }
-    if (session.state === 'paused' || session.state === 'blocked' || session.state === 'error' || session.state === 'idle') {
-      session.resume();
-      respond('Estou a ouvir.', 'info', null);
-    } else {
-      session.pause();
-      respond('Em pausa. Toca no agente para continuar.', 'info', null);
-    }
+    if (turn.state === 'starting' || turn.state === 'processing') return;
+    autoBlocked.current = false;
+    emptyTurns.current = 0;
+    turn.listen(mode);
   };
 
   // ── Ecrã ───────────────────────────────────────────────────────────────
   if (!visible) return null;
 
   const hasItems = items.length > 0;
-  const sessionMood: OrbMood =
-    session.state === 'paused'
-      ? 'paused'
-      : session.state === 'blocked' || session.state === 'error'
-        ? 'blocked'
-        : session.state === 'hearing'
-          ? 'hearing'
-          : session.state === 'listening'
-            ? 'listening'
-            : 'idle';
-  const mood = transientMood ?? (speaking ? 'speaking' : sessionMood);
+  const listening = turn.state === 'listening' || turn.state === 'hearing';
+  const turnMood: OrbMood =
+    turn.state === 'hearing'
+      ? 'hearing'
+      : turn.state === 'listening'
+        ? 'listening'
+        : turn.state === 'starting' || turn.state === 'processing'
+          ? 'thinking'
+          : speaking
+            ? 'speaking'
+            : 'ready';
+  const mood = transientMood ?? turnMood;
   const orbSize = hasItems ? 84 : Math.round(Math.min(width * 0.62, height * 0.34, 280));
   const showHints = prefs.showHints || forceHints;
-  const live = session.state === 'listening' || session.state === 'hearing';
-  const paused = session.state === 'paused' || session.state === 'blocked';
-  const orbLabel = speaking ? 'Calar o agente' : paused || session.state === 'error' ? 'Ligar o microfone' : 'Pausar o microfone';
+  const orbLabel = listening ? 'Terminar a frase' : 'Falar';
+  const status =
+    turn.state === 'starting'
+      ? 'A ligar o microfone…'
+      : listening
+        ? turn.mode === 'price'
+          ? 'Diz o preço'
+          : turn.mode === 'name'
+            ? 'Diz o nome'
+            : 'A ouvir'
+        : turn.state === 'processing'
+          ? 'A pensar…'
+          : speaking
+            ? 'A responder'
+            : 'Toca no agente para falar';
 
   // Avisos do microfone têm prioridade sobre a última resposta
-  const shown =
-    session.state === 'error' && session.error
-      ? { text: session.error, tone: 'error' as const, undoable: false }
-      : session.state === 'blocked'
-        ? { text: 'Toca no agente para continuar a ouvir.', tone: 'warning' as const, undoable: false }
-        : reply;
+  const shown = turn.error ? { text: turn.error, tone: 'error' as const, undoable: false } : reply;
   const caption = (
     <SmartCaption
-      interim={session.interim}
+      interim={turn.interim}
       heard={heard}
       reply={shown.text}
       tone={shown.tone}
@@ -619,9 +710,9 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         <View style={styles.top}>
           <TopButton icon="close" label="Fechar o modo inteligente" onPress={() => void close(false)} />
           <View style={styles.status} accessibilityLiveRegion="polite">
-            <View style={[styles.dot, { backgroundColor: live ? SMART.live : SMART.textFaint }]} />
+            <View style={[styles.dot, { backgroundColor: listening ? SMART.live : SMART.textFaint }]} />
             <Text style={styles.statusText} numberOfLines={1}>
-              {speaking ? 'A responder' : (STATUS[session.state] ?? 'Modo inteligente')}
+              {status}
             </Text>
           </View>
           <TopButton
@@ -633,7 +724,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
               updatePrefs({ showHints: !showHints });
             }}
           />
-          <TopButton icon="ellipsis-horizontal" label="Mais opções" active={menuOpen} onPress={() => setMenuOpen(!menuOpen)} />
+          <TopButton icon="ellipsis-horizontal" label="Mais opções" active={menuOpen} onPress={() => setMenu(!menuOpen)} />
         </View>
 
         {/* Total sempre à vista */}
@@ -660,20 +751,36 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
                 onRemove={(item) => void removeOne(item)}
               />
             </View>
-            {draft ? <SmartDraft name={draft.name} quantity={draft.quantity} price={null} /> : null}
+            {draft ? (
+              <SmartDraft
+                name={draft.name}
+                quantity={draft.quantity}
+                price={null}
+                listening={listening ? turn.mode : null}
+                onListenName={() => onOrbPress('name')}
+                onListenPrice={() => onOrbPress('price')}
+              />
+            ) : null}
             <View style={styles.dock}>
-              <AgentOrb mood={mood} size={orbSize} pulseKey={session.interim} onPress={toggleMic} accessibilityLabel={orbLabel} />
+              <AgentOrb mood={mood} size={orbSize} pulseKey={turn.interim} onPress={() => onOrbPress()} accessibilityLabel={orbLabel} />
               <View style={styles.flex}>{caption}</View>
             </View>
             {showHints ? <SmartHints compact /> : null}
           </>
         ) : (
           <View style={styles.empty}>
-            <AgentOrb mood={mood} size={orbSize} pulseKey={session.interim} onPress={toggleMic} accessibilityLabel={orbLabel} />
+            <AgentOrb mood={mood} size={orbSize} pulseKey={turn.interim} onPress={() => onOrbPress()} accessibilityLabel={orbLabel} />
             {caption}
             {draft ? (
               <View style={styles.draftEmpty}>
-                <SmartDraft name={draft.name} quantity={draft.quantity} price={null} />
+                <SmartDraft
+                  name={draft.name}
+                  quantity={draft.quantity}
+                  price={null}
+                  listening={listening ? turn.mode : null}
+                  onListenName={() => onOrbPress('name')}
+                  onListenPrice={() => onOrbPress('price')}
+                />
               </View>
             ) : null}
             {showHints ? <SmartHints /> : null}
@@ -682,18 +789,18 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
         {menuOpen ? (
           <SmartMenu
-            paused={paused || session.state === 'error'}
+            autoListen={prefs.autoListen}
             voiceReplies={prefs.voiceReplies}
             showHints={prefs.showHints}
             editing={editing}
             hasItems={hasItems}
             onCommand={(text) => {
-              setMenuOpen(false);
-              void handleUtterance(text);
+              setMenu(false);
+              void onPhrase(text, 'any', false);
             }}
-            onTogglePause={() => {
-              setMenuOpen(false);
-              toggleMic();
+            onToggleAuto={(value) => {
+              autoBlocked.current = false;
+              updatePrefs({ autoListen: value });
             }}
             onToggleVoice={(value) => updatePrefs({ voiceReplies: value })}
             onToggleHints={(value) => {
@@ -702,10 +809,10 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
             }}
             onToggleEdit={() => {
               setEditing(!editing);
-              setMenuOpen(false);
+              setMenu(false);
             }}
             onCheck={() => void close(true)}
-            onClose={() => setMenuOpen(false)}
+            onClose={() => setMenu(false)}
           />
         ) : null}
       </View>

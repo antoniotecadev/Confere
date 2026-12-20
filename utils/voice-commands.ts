@@ -241,7 +241,22 @@ const MAX_NAME_ONLY_WORDS = 5;
 const nameWords = (name: string) =>
   name.split(' ').filter((word) => word && !/^\d/.test(word) && !/^(kg|g|l|ml|cl|cm|m)$/i.test(word)).length;
 
+/**
+ * O reconhecedor escreve milhares com espaço ou vírgula ("2 500", "12 500", "2,500"):
+ * junta-os antes de interpretar, senão "2 500" seria lido como 2 e 500.
+ */
+export function joinThousands(raw: string): string {
+  return raw
+    .replace(/\b(\d{1,3})(?:[\u00a0\u202f ]\d{3})+\b/g, (match) => match.replace(/[\u00a0\u202f ]/g, ''))
+    .replace(/\b(\d{1,3}),(\d{3})\b(?![.,]\d)/g, '$1$2');
+}
+
+/** Palavras que antecedem um preço dito sozinho: "é 2500", "a 2500", "por mil", "ficou 800". */
+const PRICE_LEAD = /^(e|e a|e de|sao|fica|ficam|ficou|da|deu|foi|sai|sai a|sai por|vale|a|ao|por|de|preco|o preco e|valor|custa|custou|esta a|esta)\s+(.+)$/;
+const QUANTITY_LEAD = new Set(['sao', 'fica', 'ficam']);
+
 export function interpret(rawText: string): Command {
+  rawText = joinThousands(rawText);
   const text = normalize(rawText);
   if (!text) return { type: 'ignore' };
 
@@ -261,6 +276,15 @@ export function interpret(rawText: string): Command {
   // Só um valor: preço do produto pendente (ou do último sem preço)
   const bare = onlyNumber(text);
   if (bare !== null) return bare > 0 ? { type: 'price', price: bare, correction: false } : { type: 'ignore' };
+
+  // Preço com palavra à frente: "são 2500", "a 800", "por mil" (mas "são 3" é quantidade)
+  const lead = text.match(PRICE_LEAD);
+  if (lead) {
+    const value = onlyNumber(lead[2]);
+    if (value !== null && value > 0 && !(QUANTITY_LEAD.has(lead[1]) && value <= 50 && Number.isInteger(value))) {
+      return { type: 'price', price: value, correction: !['e', 'a', 'ao', 'por', 'de'].includes(lead[1]) };
+    }
+  }
 
   // Remover
   const remove = text.match(REMOVE);

@@ -81,40 +81,91 @@ export function SmartCaption({
 
 // ── Rascunho: o produto que está a ser dito, com os "campos" a encher ───────
 
-export function SmartDraft({ name, quantity, price }: { name: string; quantity: number; price: number | null }) {
+/**
+ * O produto a meio: nome já dito, falta o preço. Cada campo é também um botão:
+ * tocar em "Preço" e dizer o valor nunca é confundido com um nome (e vice-versa).
+ */
+export function SmartDraft({
+  name,
+  quantity,
+  price,
+  listening,
+  onListenName,
+  onListenPrice,
+}: {
+  name: string;
+  quantity: number;
+  price: number | null;
+  /** Campo a ser ditado agora. */
+  listening: 'any' | 'name' | 'price' | null;
+  onListenName: () => void;
+  onListenPrice: () => void;
+}) {
   return (
-    <Animated.View
-      entering={FadeInDown.duration(220)}
-      exiting={FadeOut.duration(160)}
-      style={styles.draft}
-      accessibilityLabel={`A registar ${name}. Falta o preço.`}
-    >
-      <Field icon="cube-outline" label="Produto" value={quantity > 1 ? `${quantity} × ${name}` : name} />
+    <Animated.View entering={FadeInDown.duration(220)} exiting={FadeOut.duration(160)} style={styles.draft}>
+      <Field
+        icon="cube-outline"
+        label="Produto"
+        value={quantity > 1 ? `${quantity} × ${name}` : name}
+        active={listening === 'name'}
+        onPress={onListenName}
+        accessibilityLabel={`Produto: ${name}. Toca para dizer outro nome`}
+      />
       <View style={styles.draftDivider} />
-      <Field icon="pricetag-outline" label="Preço" value={price ? formatKz(price) : null} waiting />
+      <Field
+        icon="pricetag-outline"
+        label="Preço"
+        value={price ? formatKz(price) : null}
+        waiting
+        active={listening === 'price'}
+        onPress={onListenPrice}
+        accessibilityLabel="Preço em falta. Toca e diz só o preço"
+      />
     </Animated.View>
   );
 }
 
-function Field({ icon, label, value, waiting }: { icon: IconName; label: string; value: string | null; waiting?: boolean }) {
+function Field({
+  icon,
+  label,
+  value,
+  waiting,
+  active,
+  onPress,
+  accessibilityLabel,
+}: {
+  icon: IconName;
+  label: string;
+  value: string | null;
+  waiting?: boolean;
+  active?: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+}) {
   return (
-    <View style={styles.field}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      style={({ pressed }) => [styles.field, active && styles.fieldActive, pressed && styles.pressed]}
+    >
       <View style={styles.fieldLabelRow}>
-        <Ionicons name={icon} size={13} color={SMART.textFaint} />
-        <Text style={styles.fieldLabel}>{label}</Text>
+        <Ionicons name={icon} size={13} color={active ? SMART.accent : SMART.textFaint} />
+        <Text style={[styles.fieldLabel, active && { color: SMART.accent }]}>{label}</Text>
+        <Ionicons name="mic-outline" size={13} color={active ? SMART.accent : SMART.textFaint} style={styles.fieldMic} />
       </View>
       {value ? (
         <Text style={styles.fieldValue} numberOfLines={1}>
           {value}
         </Text>
       ) : waiting ? (
-        <BlinkingCursor />
+        <BlinkingCursor hint={active ? 'a ouvir…' : 'diz ou toca aqui'} />
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 
-function BlinkingCursor() {
+function BlinkingCursor({ hint }: { hint: string }) {
   const reduceMotion = useReducedMotion();
   const opacity = useSharedValue(1);
   useEffect(() => {
@@ -124,7 +175,7 @@ function BlinkingCursor() {
   const style = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
     <View style={styles.cursorRow}>
-      <Text style={styles.fieldHint}>diz o preço</Text>
+      <Text style={styles.fieldHint}>{hint}</Text>
       <Animated.View style={[styles.cursor, style]} />
     </View>
   );
@@ -190,26 +241,26 @@ export function TopButton({
 // ── Menu escondido (⋯) ─────────────────────────────────────────────────────
 
 export function SmartMenu({
-  paused,
+  autoListen,
   voiceReplies,
   showHints,
   editing,
   hasItems,
   onCommand,
-  onTogglePause,
+  onToggleAuto,
   onToggleVoice,
   onToggleHints,
   onToggleEdit,
   onCheck,
   onClose,
 }: {
-  paused: boolean;
+  autoListen: boolean;
   voiceReplies: boolean;
   showHints: boolean;
   editing: boolean;
   hasItems: boolean;
   onCommand: (text: string) => void;
-  onTogglePause: () => void;
+  onToggleAuto: (value: boolean) => void;
   onToggleVoice: (value: boolean) => void;
   onToggleHints: (value: boolean) => void;
   onToggleEdit: () => void;
@@ -252,7 +303,7 @@ export function SmartMenu({
             <Ionicons name="arrow-up" size={22} color="#03122B" />
           </Pressable>
         </View>
-        <MenuRow icon={paused ? 'mic' : 'mic-off-outline'} label={paused ? 'Ligar o microfone' : 'Pausar o microfone'} onPress={onTogglePause} />
+        <MenuSwitch icon="mic-outline" label="Ouvir sem tocar" value={autoListen} onChange={onToggleAuto} />
         <MenuSwitch icon="volume-high-outline" label="Respostas por voz" value={voiceReplies} onChange={onToggleVoice} />
         <MenuSwitch icon="bulb-outline" label="Mostrar dicas" value={showHints} onChange={onToggleHints} />
         {hasItems ? (
@@ -342,7 +393,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(56, 189, 248, 0.08)',
   },
   draftDivider: { width: 1, marginHorizontal: 12, backgroundColor: 'rgba(255, 255, 255, 0.12)' },
-  field: { flex: 1, gap: 2 },
+  field: { flex: 1, gap: 2, minHeight: 52, justifyContent: 'center', padding: 6, margin: -6, borderRadius: 12 },
+  fieldActive: { backgroundColor: 'rgba(56, 189, 248, 0.14)' },
+  fieldMic: { marginLeft: 'auto' },
   fieldLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   fieldLabel: { fontSize: 13, lineHeight: 18, color: SMART.textFaint },
   fieldValue: { fontSize: 18, lineHeight: 24, fontWeight: '700', color: SMART.text },
