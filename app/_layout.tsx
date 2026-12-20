@@ -16,6 +16,8 @@ import { useTheme } from '@/hooks/use-theme';
 import { initNotifications } from '@/services/NotificationService';
 import { PremiumService } from '@/services/PremiumService';
 import { hideBootSplash } from '@/utils/boot-splash';
+// Apanhar cedo o convite do browser para instalar a app (o Chrome só o envia uma vez)
+import '@/utils/install-prompt';
 import { getOnboardingSeen, loadOnboardingSeen, subscribeOnboarding } from '@/utils/onboarding';
 import { installWebAlert } from '@/utils/web-alert';
 

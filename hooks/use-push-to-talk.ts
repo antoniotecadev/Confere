@@ -1,25 +1,28 @@
-import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
+import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
+import { useSpeechAvailable } from '@/hooks/use-speech-available';
 import { recognizerOwner } from '@/hooks/voice-owner';
-import { getSpeechEngine, requestMicPermission } from '@/services/speech-engine';
 
 /**
- * "Segurar e falar", como as mensagens de voz do WhatsApp:
- * pressionar → o microfone liga; falar; soltar → o texto é entregue logo.
+ * Falar com o modo inteligente. Usa o reconhecedor exactamente como o microfone do campo de produto
+ * (que funciona no Safari e no Chrome, no iPhone e no Android): um reconhecimento novo de cada vez,
+ * sem modo contínuo, começado no próprio toque.
  *
- * Rápido: ao soltar, se a pessoa já tinha parado de falar, entrega o que já foi reconhecido sem
- * esperar pelo fim do reconhecedor; senão espera no máximo ~0,6 s pela última palavra.
- * Fiável: nunca começa uma vez nova antes de a anterior acabar (no iPhone isso deixava-o surdo).
+ * Duas maneiras:
+ * - **Tocar**: ouve e pára sozinho quando a pessoa se cala (ou ao tocar outra vez);
+ * - **Segurar**: como no WhatsApp, ouve enquanto o dedo estiver no botão e escreve ao soltar.
+ *
+ * Nunca fica a religar sem fim: se o reconhecedor acabar sem ter ouvido nada, pára e diz porquê.
  */
 
 export type TalkState =
   /** À espera de um toque. */
   | 'idle'
-  /** Dedo no botão, microfone ligado. */
+  /** Microfone ligado. */
   | 'recording'
-  /** Soltou: a juntar as últimas palavras. */
+  /** A juntar as últimas palavras. */
   | 'finishing';
 
 export type TalkMode = 'any' | 'name' | 'price';
@@ -28,6 +31,8 @@ export interface PushToTalk {
   available: boolean;
   state: TalkState;
   mode: TalkMode;
+  /** Ouve até a pessoa se calar (foi um toque, não segurou). */
+  handsFree: boolean;
   /** O que está a ser dito agora. */
   text: string;
   /** O microfone já está a captar (a pessoa pode falar). */
@@ -38,18 +43,31 @@ export interface PushToTalk {
   cancel: () => void;
 }
 
+export interface TalkResult {
+  text: string;
+  mode: TalkMode;
+  /** Sem texto: o que aconteceu, para perceber porque falhou (ex.: "erro no-speech · ligou · com som · 400 ms"). */
+  diagnostic: string;
+}
+
 /** Ao soltar: entregar logo se a última palavra chegou há mais do que isto. */
 const SETTLED_MS = 350;
 /** Ao soltar: esperar no máximo isto pela última palavra. */
-const MAX_FINISH_MS = 650;
-/** Toque curto (não segurou): explicar como se usa. */
-const TAP_MS = 300;
-/** Se a vez anterior não avisar que acabou, forçar ao fim disto. */
+const MAX_FINISH_MS = 700;
+/** Menos do que isto no botão é um toque (ouve até a pessoa se calar). */
+const TAP_MS = 350;
+/** Depois de um toque: silêncio que conta como "acabei" (o mesmo do microfone do campo). */
+const SILENCE_MS = 1200;
+/** Depois de um toque: desistir se não ouvir nada. */
+const HANDS_FREE_TIMEOUT_MS = 8000;
+/** Se a vez anterior não avisar que acabou, avançar ao fim disto. */
 const BUSY_WAIT_MS = 700;
+/** Com o dedo no botão, o reconhecedor pode acabar numa pausa: recomeçar no máximo isto. */
+const MAX_RESTARTS = 2;
 
 const FATAL: Record<string, string> = {
   'not-allowed': 'Sem permissão para usar o microfone. Activa-a nas definições do browser.',
-  'service-not-allowed': 'A voz não está disponível aqui. Podes escrever as ordens no menu.',
+  'service-not-allowed': 'A voz não funciona aqui. Podes escrever as ordens no menu.',
   'audio-capture': 'Não foi possível usar o microfone.',
   'language-not-supported': 'O português não está disponível para voz neste dispositivo.',
 };
@@ -59,48 +77,105 @@ interface Take {
   pressedAt: number;
   releasedAt: number;
   released: boolean;
+  handsFree: boolean;
+  finishing: boolean;
   done: boolean;
-  /** Texto de vezes anteriores do mesmo toque (o reconhecedor acabou a meio e recomeçou). */
+  /** Texto de vezes anteriores do mesmo toque (o reconhecedor acabou numa pausa e recomeçou). */
   carried: string;
-  current: string;
-  stable: boolean;
+  finals: string[];
+  interim: string;
   lastTextAt: number;
+  restarts: number;
+  /** Para o diagnóstico. */
+  started: boolean;
+  heardSound: boolean;
+  errorCode: string | null;
 }
 
-export interface TalkResult {
-  text: string;
-  mode: TalkMode;
-  /** Foi só um toque (não segurou). */
-  tap: boolean;
+/** Junta as partes finais sem repetir (o Chrome no Android às vezes devolve o texto acumulado). */
+function joinParts(parts: string[]): string {
+  let text = '';
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!text) text = part;
+    else if (part.toLowerCase().startsWith(text.toLowerCase())) text = part;
+    else if (!text.toLowerCase().endsWith(part.toLowerCase())) text = `${text} ${part}`;
+  }
+  return text;
 }
 
-const engine = getSpeechEngine();
+const full = (t: Take) => joinParts([t.carried, ...t.finals, t.interim]);
+
+function diagnose(t: Take): string {
+  const ms = (t.releasedAt || Date.now()) - t.pressedAt;
+  const duration = ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1).replace('.', ',')} s`;
+  return [
+    t.errorCode ? `erro ${t.errorCode}` : 'sem erro',
+    t.started ? 'ligou' : 'não ligou',
+    t.heardSound ? 'com som' : 'sem som',
+    t.restarts ? `${t.restarts} recomeços` : '',
+    duration,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+const startRecognizer = (lang: string) =>
+  ExpoSpeechRecognitionModule.start({
+    lang,
+    interimResults: true,
+    maxAlternatives: 1,
+    continuous: false,
+    // App Android: uma pausa curta a meio da frase não acaba o reconhecimento
+    ...(Platform.OS === 'android'
+      ? {
+          androidIntentOptions: {
+            EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS: 4000,
+            EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS: 4000,
+          },
+        }
+      : {}),
+  });
 
 export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt-PT'): PushToTalk {
-  const [available] = useState(() => engine.available());
+  const available = useSpeechAvailable();
   const [owner] = useState(() => Symbol('push-to-talk'));
   const [state, setState] = useState<TalkState>('idle');
   const [mode, setMode] = useState<TalkMode>('any');
+  const [handsFree, setHandsFree] = useState(false);
   const [text, setText] = useState('');
   const [live, setLive] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const take = useRef<Take | null>(null);
+  /** Reconhecimentos começados por este hook que ainda não acabaram. */
+  const open = useRef(0);
+  const idleWaiters = useRef<(() => void)[]>([]);
   const finishTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const silenceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const busyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const permission = useRef<boolean | null>(null);
+  const permission = useRef<boolean | null>(Platform.OS === 'web' ? true : null);
   const onResultRef = useRef(onResult);
   useEffect(() => {
     onResultRef.current = onResult;
   });
 
-  const full = (t: Take) => [t.carried, t.current].filter(Boolean).join(' ').trim();
+  const mine = () => recognizerOwner.current === owner;
 
   const clearTimers = () => {
-    if (finishTimer.current) clearTimeout(finishTimer.current);
-    if (busyTimer.current) clearTimeout(busyTimer.current);
-    finishTimer.current = null;
-    busyTimer.current = null;
+    for (const timer of [finishTimer, silenceTimer, busyTimer]) {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+    }
+  };
+
+  const reset = () => {
+    clearTimers();
+    setState('idle');
+    setHandsFree(false);
+    setLive(false);
+    setText('');
   };
 
   const deliver = useCallback(() => {
@@ -108,110 +183,178 @@ export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt
     if (!t || t.done) return;
     t.done = true;
     take.current = null;
-    clearTimers();
-    setState('idle');
-    setLive(false);
-    setText('');
-    if (engine.busy) {
+    reset();
+    if (open.current > 0 && mine()) {
       try {
-        engine.stop();
+        ExpoSpeechRecognitionModule.stop();
       } catch {
         // ignorar
       }
     }
-    const held = (t.releasedAt || Date.now()) - t.pressedAt;
-    onResultRef.current({ text: full(t), mode: t.mode, tap: held < TAP_MS && !full(t) });
+    const said = full(t);
+    onResultRef.current({ text: said, mode: t.mode, diagnostic: said ? '' : diagnose(t) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** Para recomeçar de dentro do próprio `begin` (o reconhecedor acabou com o dedo no botão). */
-  const beginRef = useRef<() => void>(() => {});
+  /** Pára de ouvir e entrega assim que chegar a última palavra (no máximo ~0,7 s). */
+  const finish = useCallback(() => {
+    const t = take.current;
+    if (!t || t.done || t.finishing) return;
+    t.finishing = true;
+    clearTimers();
+    setState('finishing');
+    const said = full(t);
+    if (said && !t.interim && Date.now() - t.lastTextAt > SETTLED_MS) {
+      deliver();
+      return;
+    }
+    if (open.current > 0) {
+      try {
+        ExpoSpeechRecognitionModule.stop();
+      } catch {
+        // ignorar
+      }
+    }
+    finishTimer.current = setTimeout(deliver, MAX_FINISH_MS);
+  }, [deliver]);
 
   const begin = useCallback(() => {
     const t = take.current;
     if (!t || t.done) return;
     recognizerOwner.current = owner;
+    t.finals = [];
+    t.interim = '';
     try {
-      engine.start(lang, {
-        onStart: () => {
-          if (take.current === t) setLive(true);
-        },
-        onText: (said, stable) => {
-          if (take.current !== t || t.done) return;
-          t.current = said;
-          t.stable = stable;
-          t.lastTextAt = Date.now();
-          setText(full(t));
-          // Já soltou e chegou o texto final: entregar
-          if (t.released && stable) deliver();
-        },
-        onError: (code) => {
-          if (take.current !== t) return;
-          const fatal = FATAL[code];
-          if (fatal) {
-            setError(fatal);
-            t.done = true;
-            take.current = null;
-            clearTimers();
-            setState('idle');
-            setLive(false);
-            setText('');
-          }
-          // no-speech / aborted / network: o 'end' a seguir decide
-        },
-        onEnd: () => {
-          if (take.current !== t || t.done) return;
-          if (t.released) {
-            deliver();
-            return;
-          }
-          // Ainda com o dedo no botão e o reconhecedor acabou (pausa longa): continuar a ouvir
-          t.carried = full(t);
-          t.current = '';
-          setLive(false);
-          beginRef.current();
-        },
-      });
+      startRecognizer(lang);
+      open.current += 1;
     } catch {
-      // Ainda ocupado (a vez anterior não acabou): tentar de novo daqui a pouco
-      busyTimer.current = setTimeout(() => {
-        try {
-          engine.abort();
-        } catch {
-          // ignorar
-        }
-        busyTimer.current = setTimeout(() => beginRef.current(), 150);
-      }, 150);
+      t.errorCode = t.errorCode ?? 'start';
+      deliver();
     }
   }, [deliver, lang, owner]);
-  useEffect(() => {
-    beginRef.current = begin;
-  }, [begin]);
 
+  // ── Eventos do reconhecedor (os mesmos do microfone do campo) ─────────────
+  useSpeechRecognitionEvent('start', () => {
+    const t = take.current;
+    if (!mine() || !t) return;
+    t.started = true;
+    setLive(true);
+  });
+
+  useSpeechRecognitionEvent('audiostart', () => {
+    if (mine() && take.current) take.current.heardSound = true;
+  });
+
+  useSpeechRecognitionEvent('speechstart', () => {
+    if (mine() && take.current) take.current.heardSound = true;
+  });
+
+  useSpeechRecognitionEvent('result', (event) => {
+    const t = take.current;
+    if (!mine() || !t || t.done) return;
+    const said = event.results?.[0]?.transcript ?? '';
+    if (event.isFinal) {
+      if (said.trim()) t.finals.push(said);
+      t.interim = '';
+    } else {
+      t.interim = said;
+    }
+    t.heardSound = true;
+    t.lastTextAt = Date.now();
+    setText(full(t));
+    // Já soltou e chegou o texto final: entregar
+    if (t.released && !t.handsFree && !t.interim && full(t)) {
+      deliver();
+      return;
+    }
+    // Depois de um toque: calou-se → acabou
+    if (t.handsFree && !t.finishing) {
+      if (silenceTimer.current) clearTimeout(silenceTimer.current);
+      silenceTimer.current = setTimeout(finish, SILENCE_MS);
+    }
+  });
+
+  useSpeechRecognitionEvent('error', (event) => {
+    const t = take.current;
+    if (!mine() || !t) return;
+    t.errorCode = event.error;
+    const fatal = FATAL[event.error];
+    if (fatal) {
+      setError(fatal);
+      t.done = true;
+      take.current = null;
+      reset();
+    }
+    // no-speech / aborted / network: o 'end' a seguir decide
+  });
+
+  useSpeechRecognitionEvent('end', () => {
+    if (!mine()) return;
+    open.current = Math.max(0, open.current - 1);
+    if (open.current === 0) {
+      const waiting = idleWaiters.current;
+      idleWaiters.current = [];
+      waiting.forEach((callback) => callback());
+    }
+    // Fim de um reconhecimento antigo (cancelado): não é desta vez
+    if (open.current > 0) return;
+    const t = take.current;
+    if (!t || t.done) return;
+    setLive(false);
+    const said = full(t);
+    // Dedo ainda no botão e o reconhecedor acabou numa pausa: continuar a ouvir (poucas vezes)
+    if (!t.released && !t.handsFree && said && t.restarts < MAX_RESTARTS) {
+      t.restarts += 1;
+      t.carried = said;
+      begin();
+      return;
+    }
+    // Acabou (ou nunca chegou a ouvir): entregar o que houver. Nunca religar em ciclo.
+    deliver();
+  });
+
+  // ── Toques ────────────────────────────────────────────────────────────────
   const press = useCallback(
     (nextMode: TalkMode = 'any') => {
       if (!available) {
         setError('A voz não está disponível neste browser. Podes escrever as ordens no menu.');
         return;
       }
-      if (take.current && !take.current.released) return;
-      // Tocou outra vez enquanto a anterior ainda acabava: entrega-a já
-      if (take.current) deliver();
+      const current = take.current;
+      if (current && !current.released) return;
+      // Tocou para terminar (estava a ouvir depois de um toque)
+      if (current?.handsFree && !current.done) {
+        finish();
+        return;
+      }
+      // Ainda a acabar a anterior: entrega-a já
+      if (current) deliver();
+
       setError(null);
       setText('');
       setLive(false);
       setMode(nextMode);
+      setHandsFree(false);
       setState('recording');
-      take.current = {
+      const t: Take = {
         mode: nextMode,
         pressedAt: Date.now(),
         releasedAt: 0,
         released: false,
+        handsFree: false,
+        finishing: false,
         done: false,
         carried: '',
-        current: '',
-        stable: true,
+        finals: [],
+        interim: '',
         lastTextAt: 0,
+        restarts: 0,
+        started: false,
+        heardSound: false,
+        errorCode: null,
       };
+      take.current = t;
+
       // Outro microfone da app (ex.: o do campo de produto) não pode estar ligado
       if (recognizerOwner.current && recognizerOwner.current !== owner) {
         try {
@@ -220,29 +363,30 @@ export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt
           // ignorar
         }
       }
+
       if (permission.current === false) {
         setError(FATAL['not-allowed']);
-        setState('idle');
         take.current = null;
+        reset();
         return;
       }
       if (permission.current === null) {
-        // 1.ª vez (app nativa): pedir permissão; na web o browser pede ao começar
-        void requestMicPermission().then((granted) => {
+        // App nativa, 1.ª vez: pedir permissão (na web o browser pede ao começar)
+        void ExpoSpeechRecognitionModule.requestPermissionsAsync().then(({ granted }) => {
           permission.current = granted;
           if (!granted) {
             setError(FATAL['not-allowed']);
-            setState('idle');
-            take.current = null;
-          } else if (take.current && !take.current.released) {
+            if (take.current === t) take.current = null;
+            reset();
+          } else if (take.current === t) {
             begin();
           }
         });
         return;
       }
-      if (engine.busy) {
-        // A vez anterior ainda não acabou: começar assim que acabar (nunca dois ao mesmo tempo)
-        const t = take.current;
+
+      if (open.current > 0) {
+        // A vez anterior ainda não acabou: começar assim que acabar (nunca duas ao mesmo tempo)
         let started = false;
         const go = () => {
           if (started || take.current !== t) return;
@@ -251,83 +395,53 @@ export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt
           busyTimer.current = null;
           begin();
         };
-        engine.whenIdle(go);
+        idleWaiters.current.push(go);
         busyTimer.current = setTimeout(() => {
-          try {
-            engine.abort();
-          } catch {
-            // ignorar
-          }
-          engine.whenIdle(go);
-          setTimeout(go, 200);
+          open.current = 0;
+          go();
         }, BUSY_WAIT_MS);
         try {
-          engine.stop();
+          ExpoSpeechRecognitionModule.abort();
         } catch {
           // ignorar
         }
         return;
       }
+      // Começar já, dentro do toque (o iPhone exige-o)
       begin();
     },
-    [available, begin, deliver, owner]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [available, begin, deliver, finish, owner]
   );
 
   const release = useCallback(() => {
     const t = take.current;
-    if (!t || t.released) return;
+    if (!t || t.released || t.done) return;
     t.released = true;
     t.releasedAt = Date.now();
-    // Só um toque (não segurou nem disse nada): responder já
+    // Foi só um toque: continua a ouvir até a pessoa se calar (como o microfone do campo)
     if (t.releasedAt - t.pressedAt < TAP_MS && !full(t)) {
-      if (engine.busy) {
-        try {
-          engine.abort();
-        } catch {
-          // ignorar
-        }
-      }
-      clearTimers();
-      deliver();
+      t.handsFree = true;
+      setHandsFree(true);
+      silenceTimer.current = setTimeout(finish, HANDS_FREE_TIMEOUT_MS);
       return;
     }
-    if (busyTimer.current) {
-      // Soltou antes de o microfone ligar
-      clearTimers();
-      deliver();
-      return;
-    }
-    setState('finishing');
-    const said = full(t);
-    // Já tinha parado de falar: entregar já (sem esperar o reconhecedor)
-    if (said && t.stable && Date.now() - t.lastTextAt > SETTLED_MS) {
-      deliver();
-      return;
-    }
-    try {
-      engine.stop();
-    } catch {
-      // ignorar
-    }
-    finishTimer.current = setTimeout(deliver, MAX_FINISH_MS);
-  }, [deliver]);
+    finish();
+  }, [finish]);
 
   const cancel = useCallback(() => {
     const t = take.current;
     if (t) t.done = true;
     take.current = null;
-    clearTimers();
-    setState('idle');
-    setLive(false);
-    setText('');
-    if (engine.busy && recognizerOwner.current === owner) {
+    reset();
+    if (open.current > 0 && mine()) {
       try {
-        engine.abort();
+        ExpoSpeechRecognitionModule.abort();
       } catch {
         // ignorar
       }
     }
-     
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner]);
 
   // Sair da app a meio: desliga
@@ -340,5 +454,5 @@ export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt
 
   useEffect(() => () => cancel(), [cancel]);
 
-  return { available, state, mode, text, live, error, press, release, cancel };
+  return { available, state, mode, handsFree, text, live, error, press, release, cancel };
 }

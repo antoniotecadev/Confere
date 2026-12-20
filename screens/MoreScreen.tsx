@@ -1,8 +1,10 @@
 import Constants from 'expo-constants';
 import { router, type Href } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { AccessBanner } from '@/components/AccessBanner';
+import { InstallAppSheet, useInstallState } from '@/components/InstallApp';
 import { AppHeader, Card, ListItem, Screen, SectionHeader } from '@/components/ui';
 import type { Theme } from '@/constants/theme';
 import { useAccess } from '@/hooks/use-access';
@@ -21,6 +23,8 @@ const TOOLS: Item[] = [
 export default function MoreScreen() {
   const styles = useThemedStyles(makeStyles);
   const access = useAccess();
+  const install = useInstallState();
+  const [installOpen, setInstallOpen] = useState(false);
   const go = (href: string) => router.push(href as Href);
 
   const account: Item[] = [
@@ -52,10 +56,21 @@ export default function MoreScreen() {
   return (
     <Screen insideTabs header={<AppHeader title="Mais" />}>
       <AccessBanner />
+      {install !== 'hidden' ? (
+        <Card padding="none">
+          <ListItem
+            icon="phone-portrait-outline"
+            title="Instalar no telemóvel"
+            subtitle="Pôr o Confere no ecrã principal"
+            onPress={() => setInstallOpen(true)}
+          />
+        </Card>
+      ) : null}
       <SectionHeader title="Ferramentas" />
       {renderGroup(TOOLS)}
       <SectionHeader title="Conta e ajuda" />
       {renderGroup(account)}
+      <InstallAppSheet visible={installOpen} onClose={() => setInstallOpen(false)} />
       <Text style={styles.version}>Confere {Constants.expoConfig?.version ?? ''}</Text>
     </Screen>
   );

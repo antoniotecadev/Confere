@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 
 import { AccessBanner } from '@/components/AccessBanner';
+import { InstallAppCard } from '@/components/InstallApp';
 import {
   AppHeader,
   Badge,
@@ -111,6 +112,7 @@ export default function HomeScreen() {
 
   const header = (
     <View style={styles.headerContent}>
+      <InstallAppCard />
       <AccessBanner />
       {budget ? <BudgetCard stats={budget} /> : null}
       {hasCarts ? (

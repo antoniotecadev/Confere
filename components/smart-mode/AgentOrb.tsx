@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect } from 'react';
-import { Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type PressableProps, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -184,7 +184,7 @@ export function AgentOrb({ mood, size, pulseKey, onPressIn, onPressOut, accessib
     <Pressable
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={0}
+      {...HOLD_PRESS}
       // Mexer um pouco o dedo não pode parar a gravação
       pressRetentionOffset={{ top: 400, bottom: 400, left: 400, right: 400 }}
       accessibilityRole="button"
@@ -257,8 +257,21 @@ export function AgentOrb({ mood, size, pulseKey, onPressIn, onPressOut, accessib
   );
 }
 
+/**
+ * Para botões de "tocar ou segurar":
+ * - começa logo no toque (na web o atraso por omissão é 50 ms: um toque rápido nunca começava, e o
+ *   iPhone só liga o microfone dentro do próprio toque);
+ * - `onLongPress` vazio: sem ele, no Chrome do Android o toque longo abre o menu do sistema e
+ *   "solta" o botão a meio.
+ */
+export const HOLD_PRESS = {
+  onLongPress: () => {},
+  unstable_pressDelay: 0,
+  delayPressIn: 0,
+} as Partial<PressableProps>;
+
 /** Segurar no browser: sem seleccionar texto, sem menu de "copiar" e sem deslocar a página. */
-const NO_SELECT: ViewStyle =
+export const NO_SELECT: ViewStyle =
   Platform.OS === 'web'
     ? ({ userSelect: 'none', WebkitUserSelect: 'none', WebkitTouchCallout: 'none', touchAction: 'none' } as unknown as ViewStyle)
     : {};

@@ -1,13 +1,15 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as Haptics from 'expo-haptics';
 import type { Ref } from 'react';
 import { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Modal, Platform, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { Modal, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
 import { newItemId, totalOf, type useCartActions } from '@/hooks/use-cart-actions';
 import { usePushToTalk, type TalkMode, type TalkResult } from '@/hooks/use-push-to-talk';
+import { isChromeIOS, isIOSWeb, isStandalone, openInChrome } from '@/utils/browser';
 import type { CartItem } from '@/utils/carts-storage';
 import { formatKz } from '@/utils/price';
 import { DEFAULT_SMART_PREFS, loadSmartPrefs, saveSmartPrefs, type SmartModePrefs } from '@/utils/smart-mode-prefs';
@@ -54,8 +56,8 @@ function tick() {
 }
 
 /**
- * Modo inteligente: regista os produtos por voz, a segurar e falar (como as mensagens de voz do
- * WhatsApp). Sem IA nem servidor: reconhecimento de voz do sistema + intérprete de frases em português.
+ * Modo inteligente: regista os produtos por voz (tocar e falar, ou segurar e falar como no WhatsApp).
+ * Sem IA nem servidor: reconhecimento de voz do sistema + intérprete de frases em português.
  */
 export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const insets = useSafeAreaInsets();
@@ -79,6 +81,8 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const [editing, setEditing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [forceHints, setForceHints] = useState(false);
+  /** A voz falhou: o que aconteceu (para diagnosticar) e, no iPhone, a sugestão de abrir no Chrome. */
+  const [trouble, setTrouble] = useState<string | null>(null);
 
   const visibleRef = useRef(false);
   const undoStack = useRef<CartItem[][]>([]);
@@ -404,12 +408,12 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       }
 
       case 'pause':
-        respond('Quando quiseres, segura o botão e fala.');
+        respond('Quando quiseres, toca no botão e fala.');
         return;
 
       case 'help':
         setForceHints(true);
-        respond('Segura o botão, diz o produto e o preço e solta. Para tirar: «tira o arroz».');
+        respond('Toca no botão e diz o produto e o preço. Para tirar: «tira o arroz».');
         return;
 
       case 'close':
@@ -486,16 +490,15 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
   // O microfone entrega sempre à versão mais recente
   // eslint-disable-next-line react-hooks/refs
-  resultRef.current = ({ text, mode, tap }) => {
+  resultRef.current = ({ text, mode, diagnostic }) => {
     if (!visibleRef.current) return;
     if (!text) {
       flash('error');
-      respond(
-        tap ? 'Segura o botão enquanto falas e solta no fim.' : 'Não ouvi nada. Segura, fala e só depois solta.',
-        'warning',
-      );
+      setTrouble(diagnostic);
+      respond('Não ouvi nada. Toca no botão e fala logo a seguir.', 'warning');
       return;
     }
+    setTrouble(null);
     void handle(text, mode);
   };
 
@@ -525,9 +528,10 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       setEditing(false);
       setMenuOpen(false);
       setForceHints(!prefsRef.current.introSeen);
+      setTrouble(null);
       setVisible(true);
       if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
-      respond('Segura o botão, diz o produto e o preço e solta.');
+      respond('Toca no botão e diz o produto e o preço. Também podes segurar enquanto falas.');
     },
   }));
 
@@ -544,17 +548,14 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const mood = transientMood ?? talkMood;
   const orbSize = hasItems ? 96 : Math.round(Math.min(width * 0.56, height * 0.3, 240));
   const showHints = prefs.showHints || forceHints;
+  const what = talk.mode === 'price' ? 'o preço' : talk.mode === 'name' ? 'o nome' : '';
   const status = recording
     ? talk.live
-      ? talk.mode === 'price'
-        ? 'A ouvir o preço… solta para escrever'
-        : talk.mode === 'name'
-          ? 'A ouvir o nome… solta para escrever'
-          : 'A ouvir… solta para escrever'
+      ? `A ouvir${what ? ` ${what}` : ''}… ${talk.handsFree ? 'toca para terminar' : 'solta para escrever'}`
       : 'A ligar o microfone…'
     : talk.state === 'finishing'
       ? 'A escrever…'
-      : 'Segura o botão e fala';
+      : 'Toca ou segura e fala';
 
   const shown = talk.error ? { text: talk.error, tone: 'error' as const, undoable: false } : reply;
   const caption = (
@@ -574,10 +575,12 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       pulseKey={talk.text}
       onPressIn={() => hold('any')}
       onPressOut={talk.release}
-      accessibilityLabel="Segurar para falar"
-      accessibilityHint="Segura, diz o produto e o preço e solta"
+      accessibilityLabel={recording && talk.handsFree ? 'Terminar de falar' : 'Falar'}
+      accessibilityHint="Toca e diz o produto e o preço, ou segura enquanto falas"
     />
   );
+  const voiceFailed = !recording && talk.state === 'idle' && (trouble !== null || !!talk.error);
+  const troublePanel = voiceFailed ? <VoiceTrouble diagnostic={trouble} /> : null;
   const draftCard = draft ? (
     <SmartDraft
       name={draft.name}
@@ -646,7 +649,10 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
               />
             </View>
             {draftCard}
-            <View style={styles.captionDock}>{caption}</View>
+            <View style={styles.captionDock}>
+              {caption}
+              {troublePanel}
+            </View>
             <View style={styles.orbDock}>{orb}</View>
             {showHints ? <SmartHints compact /> : null}
           </>
@@ -654,6 +660,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
           <View style={styles.empty}>
             {orb}
             {caption}
+            {troublePanel}
             {draftCard ? <View style={styles.draftEmpty}>{draftCard}</View> : null}
             {showHints ? <SmartHints /> : null}
           </View>
@@ -682,6 +689,38 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
         ) : null}
       </View>
     </Modal>
+  );
+}
+
+/**
+ * A voz não ouviu nada. Mostra o que aconteceu (em letra pequena, para diagnosticar) e, no iPhone
+ * fora do Chrome (Safari ou app no ecrã principal, onde a voz falha muitas vezes), um botão para
+ * abrir a mesma página no Chrome.
+ */
+function VoiceTrouble({ diagnostic }: { diagnostic: string | null }) {
+  const suggestChrome = isIOSWeb() && !isChromeIOS();
+  return (
+    <View style={styles.trouble}>
+      {suggestChrome ? (
+        <>
+          <Text style={styles.troubleText}>
+            {isStandalone()
+              ? 'No iPhone, a voz muitas vezes não funciona na app do ecrã principal. No Chrome funciona.'
+              : 'No Safari a voz falha muitas vezes. No Chrome funciona.'}
+          </Text>
+          <Pressable
+            onPress={openInChrome}
+            accessibilityRole="button"
+            accessibilityLabel="Abrir no Chrome"
+            style={({ pressed }) => [styles.chromeButton, pressed && { opacity: 0.8 }]}
+          >
+            <Ionicons name="logo-chrome" size={18} color={SMART.text} />
+            <Text style={styles.chromeText}>Abrir no Chrome</Text>
+          </Pressable>
+        </>
+      ) : null}
+      {diagnostic ? <Text style={styles.diagnostic}>{diagnostic}</Text> : null}
+    </View>
   );
 }
 
@@ -719,6 +758,21 @@ const styles = StyleSheet.create({
   fill: { height: '100%', borderRadius: 3 },
   budgetText: { fontSize: 13, lineHeight: 18, color: SMART.textMuted, fontVariant: ['tabular-nums'] },
   captionDock: { paddingHorizontal: 16 },
+  trouble: { alignItems: 'center', gap: 8, paddingHorizontal: 16, marginTop: 6 },
+  troubleText: { fontSize: 13, lineHeight: 18, color: SMART.textMuted, textAlign: 'center', maxWidth: 360 },
+  chromeButton: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+  },
+  chromeText: { fontSize: 15, lineHeight: 20, fontWeight: '700', color: SMART.text },
+  diagnostic: { fontSize: 13, lineHeight: 18, color: SMART.textFaint, textAlign: 'center' },
   orbDock: { alignItems: 'center', paddingVertical: 4 },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, paddingBottom: 24 },
   draftEmpty: { alignSelf: 'stretch' },

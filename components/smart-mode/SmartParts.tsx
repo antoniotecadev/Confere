@@ -14,6 +14,7 @@ import Animated, {
 
 import { formatKz } from '@/utils/price';
 
+import { HOLD_PRESS, NO_SELECT } from './AgentOrb';
 import { SMART } from './palette';
 
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -110,7 +111,7 @@ export function SmartDraft({
         active={listening === 'name'}
         onPressIn={() => onHold('name')}
         onPressOut={onRelease}
-        accessibilityLabel={`Produto: ${name}. Segura e diz outro nome`}
+        accessibilityLabel={`Produto: ${name}. Toca ou segura e diz outro nome`}
       />
       <View style={styles.draftDivider} />
       <Field
@@ -121,7 +122,7 @@ export function SmartDraft({
         active={listening === 'price'}
         onPressIn={() => onHold('price')}
         onPressOut={onRelease}
-        accessibilityLabel="Preço em falta. Segura e diz só o preço"
+        accessibilityLabel="Preço em falta. Toca ou segura e diz só o preço"
       />
     </Animated.View>
   );
@@ -150,11 +151,11 @@ function Field({
     <Pressable
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={0}
+      {...HOLD_PRESS}
       pressRetentionOffset={{ top: 300, bottom: 300, left: 300, right: 300 }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => [styles.field, active && styles.fieldActive, pressed && styles.pressed]}
+      style={({ pressed }) => [styles.field, NO_SELECT, active && styles.fieldActive, pressed && styles.pressed]}
     >
       <View style={styles.fieldLabelRow}>
         <Ionicons name={icon} size={13} color={active ? SMART.accent : SMART.textFaint} />
@@ -166,7 +167,7 @@ function Field({
           {value}
         </Text>
       ) : waiting ? (
-        <BlinkingCursor hint={active ? 'a ouvir…' : 'segura e diz'} />
+        <BlinkingCursor hint={active ? 'a ouvir…' : 'toca e diz'} />
       ) : null}
     </Pressable>
   );
@@ -190,8 +191,9 @@ function BlinkingCursor({ hint }: { hint: string }) {
 
 // ── Dicas mínimas ─────────────────────────────────────────────────────────
 
-const HINTS: { icon: IconName; text: string }[] = [
-  { icon: 'hand-left-outline', text: 'Segura, fala e solta' },
+/** `say`: é uma frase para dizer (aparece entre aspas). */
+const HINTS: { icon: IconName; text: string; say?: false }[] = [
+  { icon: 'mic-outline', text: 'Toca ou segura e fala', say: false },
   { icon: 'add-circle-outline', text: 'Arroz 2500' },
   { icon: 'layers-outline', text: '3 latas de atum a 800' },
   { icon: 'remove-circle-outline', text: 'Tira o arroz' },
@@ -212,7 +214,7 @@ export function SmartHints({ compact }: { compact?: boolean }) {
       {hints.map((hint) => (
         <View key={hint.text} style={styles.hint}>
           <Ionicons name={hint.icon} size={14} color={SMART.textMuted} />
-          <Text style={styles.hintText}>{hint.icon === 'hand-left-outline' ? hint.text : `«${hint.text}»`}</Text>
+          <Text style={styles.hintText}>{hint.say === false ? hint.text : `«${hint.text}»`}</Text>
         </View>
       ))}
     </Animated.View>
