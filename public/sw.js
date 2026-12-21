@@ -8,9 +8,13 @@
  *  - /_expo/static/*: ficheiros com hash no nome, nunca mudam → cache primeiro.
  *  - Restantes ficheiros do site: cache primeiro e atualização em segundo plano.
  *  - Pedidos a outros domínios (Firebase, etc.) não passam pela cache.
+ *  - /ocr/*: o leitor de etiquetas guarda os seus ficheiros na cache "confere-ocr", que fica
+ *    entre versões da app (são ~21 MB). Aqui só se lê dessa cache (o nome da pasta muda a cada
+ *    versão do leitor, por isso o que lá está nunca fica desatualizado).
  */
 const BUILD_VERSION = '__BUILD_VERSION__';
 const CACHE = `confere-${BUILD_VERSION}`;
+const OCR_CACHE = 'confere-ocr';
 const PRECACHE_URLS = /*__PRECACHE_URLS__*/ ['/', '/manifest.json'];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -48,7 +52,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => key.startsWith('confere-') && key !== CACHE).map((key) => caches.delete(key)))
+        Promise.all(keys.filter((key) => key.startsWith('confere-') && key !== CACHE && key !== OCR_CACHE).map((key) => caches.delete(key)))
       )
       .then(() => self.clients.claim())
   );
@@ -109,6 +113,15 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/ocr/')) {
+    event.respondWith(
+      caches
+        .open(OCR_CACHE)
+        .then((cache) => cache.match(request))
+        .then((cached) => cached || fetch(request))
+    );
+    return;
+  }
 
   if (request.mode === 'navigate') {
     event.respondWith(networkFirst(request));

@@ -38,6 +38,9 @@ yarn-error.*
 
 app-example
 
+# leitor de etiquetas do PWA (gerado por scripts/build-ocr.mjs)
+/public/ocr/
+
 # generated native folders
 /ios
 /android

@@ -187,6 +187,7 @@ Confere/
 - **expo-audio**: Sistema de som (createAudioPlayer)
 - **react-native Vibration API**: Feedback háptico
 - **expo-camera**: Captura de fotos (futuro: scanner de código de barras)
+- **Leitura de etiquetas (OCR)**: ML Kit (`rn-mlkit-ocr`) na app nativa; no browser/PWA, PaddleOCR (PP-OCRv6 tiny, `ppu-paddle-ocr` + `onnxruntime-web`) num Web Worker. Os ficheiros do browser são gerados em `public/ocr/` por `npm run build:ocr` (já incluído em `npm run web` e `npm run build:web`), descarregados pelo telemóvel só da primeira vez (~10 MB) e depois usados sem internet. O nome e o preço são escolhidos em `utils/label-parser.ts`.
 
 #### **UI & Experiência**
 - **react-native-chart-kit**: Gráficos e visualizações

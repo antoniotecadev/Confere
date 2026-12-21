@@ -16,8 +16,9 @@ const DIST = path.resolve(__dirname, '..', 'dist');
 const SW_FILE = path.join(DIST, 'sw.js');
 
 // Não vale a pena guardar à partida: só o ecrã de arranque do próprio iPhone é usado,
-// e as páginas de administração não fazem parte da app dos clientes
-const SKIP = [/^splash\/iphone-/, /\[/, /^\(/, /^admin\//, /^_expo\/\.routes\.json$/, /^sw\.js$/, /^_sitemap/, /^\+not-found/, /^metadata\.json$/, /\.map$/];
+// e as páginas de administração não fazem parte da app dos clientes.
+// O leitor de etiquetas (ocr/, ~21 MB) só é descarregado quando a pessoa abre a câmara.
+const SKIP = [/^splash\/iphone-/, /\[/, /^\(/, /^admin\//, /^_expo\/\.routes\.json$/, /^sw\.js$/, /^_sitemap/, /^\+not-found/, /^metadata\.json$/, /\.map$/, /^ocr\//];
 
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -4,8 +4,16 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { recognizeText, type OcrBlock, type OcrResult } from 'rn-mlkit-ocr';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutRectangle,
+} from 'react-native';
 
 import {
   AppHeader,
@@ -30,16 +38,21 @@ import { FavoritesService } from '@/services/FavoritesService';
 import { PriceAlertService, type PriceAlert } from '@/services/PriceAlertService';
 import { PriceComparisonService } from '@/services/PriceComparisonService';
 import { CartsStorage, type Cart, type CartItem } from '@/utils/carts-storage';
+import {
+  isLabelReaderReady,
+  LABEL_OCR_AVAILABLE,
+  prepareLabelReader,
+  readTextBlocks,
+  ReaderError,
+} from '@/utils/label-ocr';
+import { parseLabel } from '@/utils/label-parser';
 import { requireEditAccess } from '@/utils/paywall';
 import { toPersistableImageUri } from '@/utils/persistable-image';
-import { extractPrice, formatKz, parsePrice, parseSpokenItem } from '@/utils/price';
+import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
 import { cartRoute, goBackOr } from '@/utils/routes';
 import { showToast } from '@/utils/toast';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
-
-// O OCR usa o ML Kit (Android/iOS); não existe implementação web
-const OCR_SUPPORTED = Platform.OS !== 'web';
 
 /** Produtos comuns em Angola, para escolher com um toque. */
 const QUICK_PRODUCTS = [
@@ -73,62 +86,6 @@ const QUICK_PRICES = [
 const shortKz = (value: number) =>
   value >= 1000 ? `${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1).replace('.', ',')} mil` : `${value}`;
 
-/** Lê o preço e o nome de uma etiqueta fotografada (blocos de texto do ML Kit). */
-function analyzeProductLabel(ocrResult: OcrResult): { price: string; name: string } | null {
-  if (!ocrResult?.blocks?.length) return null;
-
-  const blocks = ocrResult.blocks
-    .map((block: OcrBlock) => ({
-      text: block.text.trim(),
-      height: block.frame.height,
-      centerX: block.frame.x + block.frame.width / 2,
-      centerY: block.frame.y + block.frame.height / 2,
-    }))
-    .filter((block) => block.text.length > 0);
-  if (!blocks.length) return null;
-
-  // 1.º blocos com "Kz"/"AKZ" (mais fiável); 2.º um número num intervalo de preço razoável
-  let priceBlock: ((typeof blocks)[number] & { price: string }) | null = null;
-  for (const block of blocks) {
-    if (!/a?kz/i.test(block.text)) continue;
-    const match = block.text.match(/(\d{1,3}(?:[.,]\d{3})*(?:,\d{2})?)\s*(?:akz|kz)/i);
-    if (match) {
-      priceBlock = { ...block, price: match[1].replace(/\./g, '').replace(',', '.') };
-      break;
-    }
-  }
-  if (!priceBlock) {
-    for (const block of blocks) {
-      const match = block.text.match(/\d{1,3}(?:[.,]\d{3})*(?:,\d{2})?/);
-      if (!match) continue;
-      const normalized = match[0].replace(/\./g, '').replace(',', '.');
-      const value = parseFloat(normalized);
-      if (value >= 50 && value <= 200000) {
-        priceBlock = { ...block, price: normalized };
-        break;
-      }
-    }
-  }
-  if (!priceBlock) return null;
-
-  // O nome é o bloco de texto mais próximo acima do preço (os maiores têm prioridade)
-  let bestName: (typeof blocks)[number] | null = null;
-  let bestScore = Infinity;
-  for (const block of blocks) {
-    if (/^\d+[.,\s]*\d*$/.test(block.text) || block.text.length < 3 || block.text === priceBlock.text) continue;
-    const vertical = priceBlock.centerY - block.centerY;
-    const horizontal = Math.abs(priceBlock.centerX - block.centerX);
-    if (vertical > 0 && vertical < 300 && horizontal < 200) {
-      const score = vertical + horizontal * 0.5 + (block.height > 30 ? -50 : 0);
-      if (score < bestScore) {
-        bestScore = score;
-        bestName = block;
-      }
-    }
-  }
-  return { price: priceBlock.price, name: bestName ? bestName.text.toUpperCase() : '' };
-}
-
 export default function AddProductScreen() {
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
@@ -153,11 +110,15 @@ export default function AddProductScreen() {
   const [frequent, setFrequent] = useState<Set<string>>(new Set());
   const [priceAlert, setPriceAlert] = useState<PriceAlert | null>(null);
 
-  // Leitura de etiquetas (só no telemóvel)
+  // Leitura de etiquetas: ML Kit no telemóvel, PaddleOCR no browser (descarregado da primeira vez)
   const cameraRef = useRef<CameraView>(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [cameraOpen, setCameraOpen] = useState(false);
   const [reading, setReading] = useState(false);
+  const [readerReady, setReaderReady] = useState(isLabelReaderReady);
+  const [readerProgress, setReaderProgress] = useState(0);
+  const cameraLayout = useRef<LayoutRectangle | null>(null);
+  const focusLayout = useRef<LayoutRectangle | null>(null);
 
   useEffect(() => {
     CartsStorage.getCartById(cartId)
@@ -277,17 +238,35 @@ export default function AddProductScreen() {
       return;
     }
     setCameraOpen(true);
+    if (isLabelReaderReady()) return;
+    // Browser: o leitor descarrega-se enquanto a pessoa aponta a câmara
+    setReaderProgress(0);
+    prepareLabelReader(({ loaded, total }) => setReaderProgress(total ? loaded / total : 0))
+      .then(() => setReaderReady(true))
+      .catch((error) => {
+        console.error('Erro ao preparar o leitor de etiquetas:', error);
+        setCameraOpen(false);
+        showToast(
+          error instanceof ReaderError && error.offline
+            ? 'Para ler etiquetas precisas de internet só da primeira vez. Liga os dados e tenta de novo.'
+            : 'Não foi possível preparar a leitura de etiquetas. Tenta de novo.',
+          { tone: 'danger' },
+        );
+      });
   };
 
   const readLabel = async () => {
     if (!cameraRef.current) return;
     setReading(true);
     try {
-      const photo = await cameraRef.current.takePictureAsync({ quality: 0.8 });
-      const data = analyzeProductLabel(await recognizeText(photo.uri, 'latin'));
-      const value = data ? parseFloat(data.price) : NaN;
+      const photo = await cameraRef.current.takePictureAsync({ quality: 0.9, imageType: 'jpg', shutterSound: false });
+      const view = cameraLayout.current;
+      const box = focusLayout.current;
+      const crop = view && box ? { view: { width: view.width, height: view.height }, box } : undefined;
+      const data = parseLabel(await readTextBlocks(photo.uri, crop));
+      const value = data?.price ?? 0;
       if (data && value > 0) {
-        setPrice(data.price.replace('.', ','));
+        setPrice(priceToInput(value));
         if (data.name.length >= 3) changeName(data.name);
         playBeepSound();
         setCameraOpen(false);
@@ -394,7 +373,7 @@ export default function AddProductScreen() {
         </>
       }
     >
-      {OCR_SUPPORTED ? (
+      {LABEL_OCR_AVAILABLE ? (
         <Button
           title={cameraOpen ? 'Fechar câmara' : 'Ler etiqueta com a câmara'}
           icon={cameraOpen ? 'close' : 'scan-outline'}
@@ -403,21 +382,31 @@ export default function AddProductScreen() {
         />
       ) : null}
 
-      {OCR_SUPPORTED && cameraOpen ? (
-        <View style={styles.camera}>
+      {LABEL_OCR_AVAILABLE && cameraOpen ? (
+        <View style={styles.camera} onLayout={(event) => (cameraLayout.current = event.nativeEvent.layout)}>
           <CameraView style={StyleSheet.absoluteFill} facing="back" ref={cameraRef} />
           <View style={styles.cameraOverlay} pointerEvents="box-none">
             <Text style={styles.cameraHint}>Centra a etiqueta com o preço no quadrado</Text>
-            <View style={styles.focusBox} />
-            <Pressable
-              onPress={readLabel}
-              disabled={reading}
-              accessibilityRole="button"
-              accessibilityLabel="Ler etiqueta"
-              style={({ pressed }) => [styles.shutter, pressed && styles.pressed]}
-            >
-              {reading ? <ActivityIndicator color={theme.colors.primary} /> : <View style={styles.shutterInner} />}
-            </Pressable>
+            <View style={styles.focusBox} onLayout={(event) => (focusLayout.current = event.nativeEvent.layout)} />
+            {readerReady ? (
+              <Pressable
+                onPress={readLabel}
+                disabled={reading}
+                accessibilityRole="button"
+                accessibilityLabel="Ler etiqueta"
+                style={({ pressed }) => [styles.shutter, pressed && styles.pressed]}
+              >
+                {reading ? <ActivityIndicator color={theme.colors.primary} /> : <View style={styles.shutterInner} />}
+              </Pressable>
+            ) : (
+              <View style={styles.preparing} accessibilityLiveRegion="polite">
+                <ActivityIndicator color="#FFFFFF" />
+                <Text style={styles.preparingTitle}>
+                  A preparar a leitura… {Math.round(readerProgress * 100)}%
+                </Text>
+                <Text style={styles.preparingText}>Só da primeira vez (cerca de 10 MB). Depois funciona sem internet.</Text>
+              </View>
+            )}
           </View>
         </View>
       ) : null}
@@ -656,6 +645,17 @@ const makeStyles = (t: Theme) =>
       overflow: 'hidden',
     },
     focusBox: { width: '80%', height: 180, borderWidth: 3, borderColor: '#FFFFFF', borderRadius: t.radius.md },
+    preparing: {
+      alignItems: 'center',
+      gap: 4,
+      maxWidth: 300,
+      paddingHorizontal: t.space.md,
+      paddingVertical: t.space.sm,
+      borderRadius: t.radius.lg,
+      backgroundColor: 'rgba(0, 0, 0, 0.65)',
+    },
+    preparingTitle: { ...t.type.bodyStrong, color: '#FFFFFF', fontVariant: ['tabular-nums'] },
+    preparingText: { ...t.type.footnote, color: '#FFFFFF', textAlign: 'center' },
     shutter: {
       width: 72,
       height: 72,
