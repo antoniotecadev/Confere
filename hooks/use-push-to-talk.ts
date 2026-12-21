@@ -48,6 +48,8 @@ export interface TalkResult {
   mode: TalkMode;
   /** Sem texto: o que aconteceu, para perceber porque falhou (ex.: "erro no-speech · ligou · com som · 400 ms"). */
   diagnostic: string;
+  /** Código de erro do reconhecedor (ex.: "network" = precisa de internet). */
+  code: string | null;
 }
 
 /** Ao soltar: entregar logo se a última palavra chegou há mais do que isto. */
@@ -192,7 +194,7 @@ export function usePushToTalk(onResult: (result: TalkResult) => void, lang = 'pt
       }
     }
     const said = full(t);
-    onResultRef.current({ text: said, mode: t.mode, diagnostic: said ? '' : diagnose(t) });
+    onResultRef.current({ text: said, mode: t.mode, diagnostic: said ? '' : diagnose(t), code: t.errorCode });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

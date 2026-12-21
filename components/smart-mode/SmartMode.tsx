@@ -8,6 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
 import { newItemId, totalOf, type useCartActions } from '@/hooks/use-cart-actions';
+import { isOnlineNow, useOnline } from '@/hooks/use-online';
 import { usePushToTalk, type TalkMode, type TalkResult } from '@/hooks/use-push-to-talk';
 import { isChromeIOS, isIOSWeb, isStandalone, openInChrome } from '@/utils/browser';
 import type { CartItem } from '@/utils/carts-storage';
@@ -19,6 +20,7 @@ import { interpret, onlyNumber, type Command } from '@/utils/voice-commands';
 import { AgentOrb, type OrbMood } from './AgentOrb';
 import { SMART } from './palette';
 import { SmartItemList } from './SmartItemList';
+import { SmartDictation } from './SmartDictation';
 import { SmartCaption, SmartDraft, SmartHints, SmartMenu, TopButton, type ReplyTone } from './SmartParts';
 
 export interface SmartModeHandle {
@@ -83,6 +85,9 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const [forceHints, setForceHints] = useState(false);
   /** A voz falhou: o que aconteceu (para diagnosticar) e, no iPhone, a sugestão de abrir no Chrome. */
   const [trouble, setTrouble] = useState<string | null>(null);
+  /** Sem internet a voz do browser não funciona: dita-se com o microfone do teclado. */
+  const [keyboardMode, setKeyboardMode] = useState(false);
+  const online = useOnline();
 
   const visibleRef = useRef(false);
   const undoStack = useRef<CartItem[][]>([]);
@@ -490,8 +495,12 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
 
   // O microfone entrega sempre à versão mais recente
   // eslint-disable-next-line react-hooks/refs
-  resultRef.current = ({ text, mode, diagnostic }) => {
+  resultRef.current = ({ text, mode, diagnostic, code }) => {
     if (!visibleRef.current) return;
+    if (!text && (code === 'network' || !isOnlineNow())) {
+      switchToKeyboard();
+      return;
+    }
     if (!text) {
       flash('error');
       setTrouble(diagnostic);
@@ -503,7 +512,20 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   };
 
   // ── Segurar e falar ────────────────────────────────────────────────────
+  const switchToKeyboard = () => {
+    talk.cancel();
+    setTrouble(null);
+    setKeyboardMode(true);
+    playSound('ask');
+    respond('Sem internet, a voz do Confere não funciona. Usa o microfone do teclado.', 'warning');
+  };
+
   const hold = (mode: TalkMode = 'any') => {
+    // Sem rede nem vale a pena ligar o microfone do browser
+    if (!isOnlineNow()) {
+      switchToKeyboard();
+      return;
+    }
     tick();
     talk.press(mode);
   };
@@ -529,9 +551,15 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       setMenuOpen(false);
       setForceHints(!prefsRef.current.introSeen);
       setTrouble(null);
+      const offline = !isOnlineNow();
+      setKeyboardMode(offline);
       setVisible(true);
       if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
-      respond('Toca no botão e diz o produto e o preço. Também podes segurar enquanto falas.');
+      respond(
+        offline
+          ? 'Sem internet: toca no campo e usa o microfone do teclado.'
+          : 'Toca no botão e diz o produto e o preço. Também podes segurar enquanto falas.',
+      );
     },
   }));
 
@@ -549,13 +577,15 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
   const orbSize = hasItems ? 96 : Math.round(Math.min(width * 0.56, height * 0.3, 240));
   const showHints = prefs.showHints || forceHints;
   const what = talk.mode === 'price' ? 'o preço' : talk.mode === 'name' ? 'o nome' : '';
-  const status = recording
-    ? talk.live
-      ? `A ouvir${what ? ` ${what}` : ''}… ${talk.handsFree ? 'toca para terminar' : 'solta para escrever'}`
-      : 'A ligar o microfone…'
-    : talk.state === 'finishing'
-      ? 'A escrever…'
-      : 'Toca ou segura e fala';
+  const status = keyboardMode
+    ? 'Ditado pelo teclado'
+    : recording
+      ? talk.live
+        ? `A ouvir${what ? ` ${what}` : ''}… ${talk.handsFree ? 'toca para terminar' : 'solta para escrever'}`
+        : 'A ligar o microfone…'
+      : talk.state === 'finishing'
+        ? 'A escrever…'
+        : 'Toca ou segura e fala';
 
   const shown = talk.error ? { text: talk.error, tone: 'error' as const, undoable: false } : reply;
   const caption = (
@@ -592,6 +622,32 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     />
   ) : null;
 
+  const summary = (
+    // Total sempre à vista
+    <View
+      style={styles.summary}
+      accessible
+      accessibilityLabel={`Total ${formatKz(total)}, ${plural(items.length, 'produto', 'produtos')}`}
+    >
+      <Text style={styles.total}>{formatKz(total)}</Text>
+      <Text style={styles.count}>{plural(items.length, 'produto', 'produtos')}</Text>
+      {budget ? <BudgetBar total={total} budget={budget} /> : null}
+    </View>
+  );
+  const list = (
+    <SmartItemList
+      items={items}
+      highlightId={highlightId}
+      editing={editing}
+      onQuantity={(item, delta) => {
+        pushUndo();
+        const quantity = Math.max(1, item.quantity + delta);
+        void actions.persist(actions.getItems().map((it) => (it.id === item.id ? { ...it, quantity } : it)));
+      }}
+      onRemove={(item) => void removeOne(item)}
+    />
+  );
+
   return (
     <Modal
       visible
@@ -623,31 +679,25 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
           <TopButton icon="ellipsis-horizontal" label="Mais opções" active={menuOpen} onPress={() => setMenu(!menuOpen)} />
         </View>
 
-        {hasItems ? (
+        {keyboardMode ? (
           <>
-            {/* Total sempre à vista */}
-            <View
-              style={styles.summary}
-              accessible
-              accessibilityLabel={`Total ${formatKz(total)}, ${plural(items.length, 'produto', 'produtos')}`}
-            >
-              <Text style={styles.total}>{formatKz(total)}</Text>
-              <Text style={styles.count}>{plural(items.length, 'produto', 'produtos')}</Text>
-              {budget ? <BudgetBar total={total} budget={budget} /> : null}
-            </View>
-            <View style={styles.flex}>
-              <SmartItemList
-                items={items}
-                highlightId={highlightId}
-                editing={editing}
-                onQuantity={(item, delta) => {
-                  pushUndo();
-                  const quantity = Math.max(1, item.quantity + delta);
-                  void actions.persist(actions.getItems().map((it) => (it.id === item.id ? { ...it, quantity } : it)));
-                }}
-                onRemove={(item) => void removeOne(item)}
-              />
-            </View>
+            {hasItems ? summary : null}
+            <SmartDictation
+              onPhrase={(text) => void handle(text, 'any')}
+              canUseVoice={online && talk.available}
+              onUseVoice={() => {
+                setKeyboardMode(false);
+                respond('Toca no botão e diz o produto e o preço.');
+              }}
+            />
+            {draftCard}
+            <View style={styles.captionDock}>{caption}</View>
+            <View style={styles.flex}>{hasItems ? list : null}</View>
+          </>
+        ) : hasItems ? (
+          <>
+            {summary}
+            <View style={styles.flex}>{list}</View>
             {draftCard}
             <View style={styles.captionDock}>
               {caption}
@@ -675,6 +725,17 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
               setMenu(false);
               void handle(text, 'any');
             }}
+            onDictate={
+              keyboardMode
+                ? undefined
+                : () => {
+                    setMenu(false);
+                    talk.cancel();
+                    setTrouble(null);
+                    setKeyboardMode(true);
+                    respond('Toca no campo e usa o microfone do teclado.');
+                  }
+            }
             onToggleHints={(value) => {
               setForceHints(false);
               updatePrefs({ showHints: value });

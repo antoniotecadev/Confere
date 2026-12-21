@@ -255,6 +255,7 @@ export function SmartMenu({
   editing,
   hasItems,
   onCommand,
+  onDictate,
   onToggleHints,
   onToggleEdit,
   onCheck,
@@ -264,6 +265,8 @@ export function SmartMenu({
   editing: boolean;
   hasItems: boolean;
   onCommand: (text: string) => void;
+  /** Passar a ditar com o microfone do teclado (sem internet). Ausente se já estiver assim. */
+  onDictate?: () => void;
   onToggleHints: (value: boolean) => void;
   onToggleEdit: () => void;
   onCheck: () => void;
@@ -305,6 +308,7 @@ export function SmartMenu({
             <Ionicons name="arrow-up" size={22} color="#03122B" />
           </Pressable>
         </View>
+        {onDictate ? <MenuRow icon="keypad-outline" label="Ditar com o teclado (sem internet)" onPress={onDictate} /> : null}
         <MenuSwitch icon="bulb-outline" label="Mostrar dicas" value={showHints} onChange={onToggleHints} />
         {hasItems ? (
           <MenuRow icon={editing ? 'checkmark' : 'create-outline'} label={editing ? 'Terminar edição' : 'Editar a lista'} onPress={onToggleEdit} />
