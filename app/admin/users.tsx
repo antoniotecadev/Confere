@@ -4,6 +4,7 @@
  * - Pesquisa por ID de utilizador
  * - Estado do Premium, data de expiração e dias restantes
  * - Activar / estender / desactivar Premium à mão
+ * - Transferir o Premium para outro telefone (o ID novo do cliente)
  * - Dispositivo e histórico de pagamentos do utilizador
  */
 
@@ -61,9 +62,13 @@ export default function AdminUsersScreen() {
   const [planModal, setPlanModal] = useState(false);
   const [selectedDays, setSelectedDays] = useState(30);
 
+  // Folha de transferência para outro telefone
+  const [transferModal, setTransferModal] = useState(false);
+  const [transferTo, setTransferTo] = useState('');
+
   // ── Pesquisar utilizador ──────────────────────────────────────────────────
-  const handleSearch = async () => {
-    const id = searchId.trim();
+  const handleSearch = async (idToFind?: string) => {
+    const id = (idToFind ?? searchId).trim();
     if (!id) return;
 
     Keyboard.dismiss();
@@ -145,6 +150,66 @@ export default function AdminUsersScreen() {
     ]);
   };
 
+  // ── Transferir para outro telefone ─────────────────────────────────────────
+  const runTransfer = async (fromId: string, toId: string) => {
+    setTransferModal(false);
+    setIsProcessing(true);
+    const result = await AdminUsersService.transferPremium(
+      fromId,
+      toId,
+      adminUser?.email ?? 'unknown',
+      adminUser?.uid ?? 'unknown'
+    );
+    setIsProcessing(false);
+    if (!result.success) {
+      showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
+      return;
+    }
+    showToast('Premium transferido. O cliente só precisa de abrir a app no telefone novo.', { tone: 'success', duration: 6000 });
+    // Mostra já o telefone novo, com o Premium
+    setTransferTo('');
+    setSearchId(toId);
+    void handleSearch(toId);
+  };
+
+  const handleTransfer = async () => {
+    const fromId = searchId.trim();
+    const toId = transferTo.trim();
+    if (!AdminUsersService.isValidUserId(toId)) {
+      showToast('O ID novo não é válido. Cola-o tal como o cliente o enviou.', { tone: 'danger' });
+      return;
+    }
+    if (toId === fromId) {
+      showToast('O ID novo é igual ao actual.', { tone: 'danger' });
+      return;
+    }
+
+    // O telefone novo já abriu a app com internet? (fica registado o início do teste grátis)
+    let known = true;
+    try {
+      const [user, userPayments] = await Promise.all([
+        AdminUsersService.getUserById(toId),
+        AdminUsersService.getUserPayments(toId),
+      ]);
+      known = !!user || userPayments.length > 0;
+    } catch {
+      showToast('Não foi possível confirmar o ID novo. Confirma se tens internet e tenta outra vez.', { tone: 'danger' });
+      return;
+    }
+
+    const until = AdminUsersService.formatExpiry(userData?.expiresAt ?? null);
+    const message =
+      `De: ...${fromId.slice(-8)}\nPara: ...${toId.slice(-8)}\n\n` +
+      `O telefone novo fica com Premium até ${until}. O antigo perde o Premium.` +
+      (known
+        ? ''
+        : '\n\nAtenção: este ID nunca apareceu no Confere. Confirma com o cliente que está bem escrito.');
+    Alert.alert('Transferir Premium?', message, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Transferir', onPress: () => void runTransfer(fromId, toId) },
+    ]);
+  };
+
   // ── Desactivar Premium ─────────────────────────────────────────────────────
   const handleDeactivate = () => {
     Alert.alert(
@@ -197,7 +262,7 @@ export default function AdminUsersScreen() {
           helper="O ID é criado automaticamente no primeiro acesso do utilizador."
           value={searchId}
           onChangeText={setSearchId}
-          onSubmitEditing={handleSearch}
+          onSubmitEditing={() => handleSearch()}
           autoCapitalize="none"
           autoCorrect={false}
           returnKeyType="search"
@@ -205,7 +270,7 @@ export default function AdminUsersScreen() {
         <Button
           title="Pesquisar"
           icon="search"
-          onPress={handleSearch}
+          onPress={() => handleSearch()}
           disabled={!searchId.trim()}
           loading={isSearching}
         />
@@ -258,6 +323,18 @@ export default function AdminUsersScreen() {
 
             {userData.paymentMethod ? (
               <ListItem icon="card-outline" title="Método" trailing={userData.paymentMethod} divider />
+            ) : null}
+
+            {isPremiumActive ? (
+              <View style={styles.transferRow}>
+                <Button
+                  title="Transferir para outro telefone"
+                  icon="phone-portrait-outline"
+                  variant="secondary"
+                  onPress={() => setTransferModal(true)}
+                  disabled={isProcessing}
+                />
+              </View>
             ) : null}
 
             <View style={styles.actionsRow}>
@@ -348,6 +425,38 @@ export default function AdminUsersScreen() {
         </>
       )}
 
+      {/* Transferir para outro telefone */}
+      <Sheet
+        visible={transferModal}
+        onClose={() => setTransferModal(false)}
+        title="Transferir Premium"
+        subtitle="Para quando o cliente muda de telefone, ou no iPhone pagou no Safari e depois instalou a app."
+        footer={
+          <>
+            <Button
+              title="Continuar"
+              icon="arrow-forward"
+              onPress={handleTransfer}
+              disabled={!transferTo.trim()}
+            />
+            <Button title="Cancelar" variant="ghost" onPress={() => setTransferModal(false)} />
+          </>
+        }
+      >
+        <TextField
+          label="ID do telefone novo"
+          icon="phone-portrait-outline"
+          placeholder="Cola aqui o ID novo..."
+          helper="No telefone novo, o cliente abre o Confere e vê o ID em Premium → «O teu ID»."
+          value={transferTo}
+          onChangeText={setTransferTo}
+          onSubmitEditing={handleTransfer}
+          autoCapitalize="none"
+          autoCorrect={false}
+          returnKeyType="next"
+        />
+      </Sheet>
+
       {/* Escolha do plano */}
       <Sheet
         visible={planModal}
@@ -393,6 +502,7 @@ export default function AdminUsersScreen() {
 const makeStyles = (t: Theme) =>
   StyleSheet.create({
     content: { width: '100%', maxWidth: ADMIN_MAX_WIDTH, alignSelf: 'center' },
+    transferRow: { paddingHorizontal: t.space.md, paddingTop: t.space.md },
 
     userHeader: {
       flexDirection: 'row',

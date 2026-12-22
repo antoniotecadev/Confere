@@ -20,6 +20,7 @@ import {
 } from '@/components/ui';
 import { PLANS } from '@/constants/plans';
 import type { Theme } from '@/constants/theme';
+import { InstallAppSheet, useInstallState } from '@/components/InstallApp';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { isOnline } from '@/services/network';
@@ -27,6 +28,7 @@ import { PremiumService, type PremiumStatus } from '@/services/PremiumService';
 import { UserService } from '@/services/UserService';
 import { enableWebPush } from '@/services/WebPush';
 import { useWebPushState } from '@/hooks/use-web-push';
+import { isIOSWeb } from '@/utils/browser';
 import { monthName } from '@/utils/date';
 import { NO_INTERNET } from '@/utils/offline-message';
 import { formatKz } from '@/utils/price';
@@ -126,6 +128,8 @@ export default function PremiumScreen() {
   const [premium, setPremium] = useState<PremiumStatus | null>(null);
   const [userId, setUserId] = useState('');
   const [pushState] = useWebPushState();
+  const installState = useInstallState();
+  const [installOpen, setInstallOpen] = useState(false);
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -359,6 +363,26 @@ export default function PremiumScreen() {
 
       {!isPremium ? (
         <>
+          {/* iPhone no browser: a app instalada no ecrã principal não partilha os dados com o Safari,
+              por isso um Premium pago aqui não aparece lá. Melhor instalar antes de pagar. */}
+          {isIOSWeb() && installState !== 'hidden' ? (
+            <Pressable
+              onPress={() => setInstallOpen(true)}
+              accessibilityRole="button"
+              accessibilityLabel="No iPhone, instala o Confere no ecrã principal antes de pagar. Ver como"
+              style={({ pressed }) => [styles.iosWarning, pressed && styles.pressed]}
+            >
+              <Ionicons name="warning-outline" size={22} color={theme.colors.warning} />
+              <View style={styles.iosWarningTexts}>
+                <Text style={styles.iosWarningTitle}>No iPhone, instala o Confere antes de pagar</Text>
+                <Text style={styles.iosWarningBody}>
+                  O Premium fica onde pagares. Se pagares aqui no Safari e depois instalares a app no ecrã principal, a app
+                  instalada não o terá.
+                </Text>
+                <Text style={styles.iosWarningLink}>Ver como instalar</Text>
+              </View>
+            </Pressable>
+          ) : null}
           <SectionHeader title="Escolhe o teu plano" />
           <View style={styles.packages} accessibilityRole="radiogroup">
             {PACKAGES.map((pkg) => {
@@ -469,6 +493,7 @@ export default function PremiumScreen() {
           onPress={() => router.push(ROUTES.contact as Href)}
         />
       </Card>
+      <InstallAppSheet visible={installOpen} onClose={() => setInstallOpen(false)} />
     </Screen>
   );
 }
@@ -630,5 +655,19 @@ const makeStyles = (t: Theme) =>
     pickButton: { flex: 1 },
 
     note: { flexDirection: 'row', alignItems: 'flex-start', gap: t.space.xs },
+    iosWarning: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: t.space.sm,
+      padding: t.space.md,
+      borderRadius: t.radius.lg,
+      borderWidth: 1,
+      borderColor: t.colors.warning,
+      backgroundColor: t.colors.warningSoft,
+    },
+    iosWarningTexts: { flex: 1, gap: 4 },
+    iosWarningTitle: { ...t.type.bodyStrong, color: t.colors.text },
+    iosWarningBody: { ...t.type.footnote, color: t.colors.textMuted },
+    iosWarningLink: { ...t.type.footnote, fontWeight: '700', color: t.colors.primary },
     noteText: { ...t.type.footnote, color: t.colors.textMuted, flex: 1 },
   });

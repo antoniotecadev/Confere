@@ -155,6 +155,73 @@ export class AdminUsersService {
     }
   }
 
+  /** Um ID da app: sem os caracteres que o Firebase não aceita numa chave. */
+  static isValidUserId(id: string): boolean {
+    return /^[^.#$[\]/\s\u0000-\u001f\u007f]{1,128}$/.test(id);
+  }
+
+  /**
+   * Passa o Premium de um telefone para outro (o cliente mudou de telefone, ou no iPhone pagou
+   * no Safari e instalou a app depois). O novo fica com a mesma data de fim (ou a dele, se for
+   * mais tarde) e o antigo deixa de ter Premium. Os dois numa só escrita: ou ambos, ou nenhum.
+   */
+  static async transferPremium(
+    fromId: string,
+    toId: string,
+    adminEmail: string,
+    adminUid: string
+  ): Promise<{ success: boolean; message?: string; expiresAt?: number }> {
+    if (!this.isValidUserId(toId)) return { success: false, message: 'O ID novo não é válido.' };
+    if (fromId === toId) return { success: false, message: 'O ID novo é igual ao actual.' };
+    try {
+      const [fromSnap, toSnap] = await Promise.all([
+        withTimeout(get(ref(database, `users/${fromId}`)), TIMEOUT_MS, 'ler utilizador'),
+        withTimeout(get(ref(database, `users/${toId}`)), TIMEOUT_MS, 'ler utilizador novo'),
+      ]);
+      const from = fromSnap.val() ?? {};
+      const to = toSnap.val() ?? {};
+      const now = Date.now();
+      if (!(from.isPremium && from.status === 'approved' && (from.expiresAt ?? 0) > now)) {
+        return { success: false, message: 'Este utilizador já não tem Premium activo para transferir.' };
+      }
+      const toExpiry = to.isPremium && to.status === 'approved' ? (to.expiresAt ?? 0) : 0;
+      const expiresAt: number = Math.max(from.expiresAt, toExpiry);
+
+      await withTimeout(
+        update(ref(database), {
+          [`users/${toId}/isPremium`]: true,
+          [`users/${toId}/status`]: 'approved',
+          [`users/${toId}/expiresAt`]: expiresAt,
+          [`users/${toId}/paymentMethod`]: 'transfer',
+          [`users/${toId}/transferredFrom`]: fromId,
+          [`users/${toId}/updatedAt`]: serverTimestamp(),
+          [`users/${fromId}/isPremium`]: false,
+          [`users/${fromId}/status`]: 'inactive',
+          [`users/${fromId}/expiresAt`]: null,
+          [`users/${fromId}/transferredTo`]: toId,
+          [`users/${fromId}/updatedAt`]: serverTimestamp(),
+        }),
+        TIMEOUT_MS,
+        'transferir Premium'
+      );
+
+      AuditLogService.log({
+        action: 'premium_transfer',
+        adminEmail,
+        adminUid,
+        targetUserId: fromId,
+        details: { from: fromId, to: toId, expiresAt },
+      });
+      return { success: true, expiresAt };
+    } catch (error) {
+      console.error('[AdminUsers] Erro ao transferir Premium:', error);
+      return {
+        success: false,
+        message: 'Não foi possível transferir o Premium. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.',
+      };
+    }
+  }
+
   /** Label legível para duração. */
   static formatDuration(days: number): string {
     if (days >= 365) return '1 Ano';

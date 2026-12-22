@@ -45,6 +45,7 @@ const ACTION_META: Record<AuditAction, { label: string; icon: IconName; tone: To
   premium_activate: { label: 'Activar Premium', icon: 'diamond', tone: 'success' },
   premium_deactivate: { label: 'Desactivar Premium', icon: 'diamond-outline', tone: 'danger' },
   premium_plan_change: { label: 'Alterar plano', icon: 'swap-horizontal-outline', tone: 'primary' },
+  premium_transfer: { label: 'Transferir Premium', icon: 'phone-portrait-outline', tone: 'primary' },
   payment_approve: { label: 'Aprovar pagamento', icon: 'checkmark-circle', tone: 'success' },
   payment_reject: { label: 'Rejeitar pagamento', icon: 'close-circle', tone: 'danger' },
   user_view: { label: 'Ver utilizador', icon: 'eye-outline', tone: 'neutral' },
@@ -58,6 +59,7 @@ const FILTER_TABS: FilterTab[] = [
   'payment_reject',
   'premium_activate',
   'premium_deactivate',
+  'premium_transfer',
   'admin_login',
   'admin_login_failed',
 ];

@@ -27,6 +27,7 @@ export type AuditAction =
   | 'premium_activate'
   | 'premium_deactivate'
   | 'premium_plan_change'
+  | 'premium_transfer'
   | 'payment_approve'
   | 'payment_reject'
   | 'user_view'
