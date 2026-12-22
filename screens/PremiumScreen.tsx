@@ -26,6 +26,7 @@ import { isOnline } from '@/services/network';
 import { PremiumService, type PremiumStatus } from '@/services/PremiumService';
 import { UserService } from '@/services/UserService';
 import { monthName } from '@/utils/date';
+import { NO_INTERNET } from '@/utils/offline-message';
 import { formatKz } from '@/utils/price';
 import { ROUTES } from '@/utils/routes';
 import { showToast } from '@/utils/toast';
@@ -50,10 +51,15 @@ const BENEFITS: { icon: IconName; text: string }[] = [
   { icon: 'ellipsis-horizontal-outline', text: 'E muito mais' },
 ];
 
-const PAYMENT_REFERENCES = [
+/** Formas de pagar: transferência para o número no Multicaixa Express, ou por referência. */
+const PAYMENT_OPTIONS: readonly (
+  | { nome: string; hint: string; numero: string }
+  | { nome: string; entidade: string; referencia: string }
+)[] = [
+  { nome: 'Multicaixa Express', hint: 'Em «Enviar dinheiro», envia para este número.', numero: '932359808' },
   { nome: 'Unitel Money', entidade: '00930', referencia: '932359808' },
   { nome: 'PayPay África', entidade: '10116', referencia: '932359808' },
-] as const;
+];
 
 const SUPPORT_WHATSAPP = '244932359808';
 
@@ -145,7 +151,7 @@ export default function PremiumScreen() {
     loadPremium().then(({ id, status, online }) => {
       setPremium((current) => status ?? current ?? EMPTY_STATUS);
       if (id) setUserId(id);
-      if (!online && !silent) showToast('Sem internet: estás a ver o último estado guardado.');
+      if (!online && !silent) showToast(`${NO_INTERNET} Por agora estás a ver o último estado guardado.`);
     });
   }, []);
 
@@ -160,7 +166,7 @@ export default function PremiumScreen() {
       setPremium({ ...status, lastSync: status.lastSync || Date.now() });
       showToast('Estado actualizado', { tone: 'success' });
     } catch {
-      showToast('Não foi possível actualizar. Confirma a ligação à internet e tenta outra vez.', { tone: 'danger' });
+      showToast('Não foi possível actualizar. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.', { tone: 'danger' });
     } finally {
       setIsSyncing(false);
     }
@@ -279,11 +285,20 @@ export default function PremiumScreen() {
   );
 
   const references = (withAmount: boolean) =>
-    PAYMENT_REFERENCES.map(({ nome, entidade, referencia }) => (
-      <View key={`${entidade}_${referencia}`} style={styles.reference}>
-        <Text style={styles.referenceTitle}>{nome}</Text>
-        {copyRow('Entidade', entidade, 'Entidade')}
-        {copyRow('Referência', referencia, 'Referência')}
+    PAYMENT_OPTIONS.map((option) => (
+      <View key={option.nome} style={styles.reference}>
+        <Text style={styles.referenceTitle}>{option.nome}</Text>
+        {'numero' in option ? (
+          <>
+            <Text style={styles.caption}>{option.hint}</Text>
+            {copyRow('Número', option.numero, 'Número')}
+          </>
+        ) : (
+          <>
+            {copyRow('Entidade', option.entidade, 'Entidade')}
+            {copyRow('Referência', option.referencia, 'Referência')}
+          </>
+        )}
         {withAmount ? (
           <View style={styles.copyTexts}>
             <Text style={styles.fieldLabel}>Valor</Text>
@@ -380,7 +395,7 @@ export default function PremiumScreen() {
         <>
           <SectionHeader title="Dados para pagar" />
           <Card>
-            <Text style={styles.statusBody}>Para renovar, paga por referência e indica o teu ID.</Text>
+            <Text style={styles.statusBody}>Para renovar, paga por uma destas formas e indica o teu ID.</Text>
             {references(false)}
             {idBox}
           </Card>
@@ -390,7 +405,7 @@ export default function PremiumScreen() {
           <SectionHeader title="Como pagar" />
           <Card padding="lg">
             {step(1, 'Paga num ATM, no Multicaixa Express ou no Internet Banking.')}
-            {step(2, 'Usa uma destas referências:', references(true))}
+            {step(2, 'Paga por uma destas formas:', references(true))}
             {step(3, 'Indica o teu ID:', idBox)}
             {step(
               4,

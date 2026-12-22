@@ -14,6 +14,7 @@ export { SectionHeader } from './SectionHeader';
 export { SegmentedControl } from './SegmentedControl';
 export { Sheet } from './Sheet';
 export { Skeleton, SkeletonList } from './Skeleton';
+export { SwipeToDelete } from './SwipeToDelete';
 export { TextField } from './TextField';
 export { ToastHost } from './ToastHost';
 export { VoiceButton, VoiceStatus } from './VoiceButton';

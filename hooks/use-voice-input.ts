@@ -6,8 +6,10 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
+import { isOnlineNow } from '@/hooks/use-online';
 import { useSpeechAvailable } from '@/hooks/use-speech-available';
 import { recognizerOwner } from '@/hooks/voice-owner';
+import { NO_INTERNET } from '@/utils/offline-message';
 
 
 /**
@@ -16,13 +18,18 @@ import { recognizerOwner } from '@/hooks/voice-owner';
  */
 const SILENCE_MS = 1200;
 
+/** Sem internet a voz do browser não funciona; o microfone do teclado funciona. */
+const OFFLINE_MESSAGE = `${NO_INTERNET} Usa o microfone do teclado para ditar.`;
+
 const ERROR_MESSAGES: Partial<Record<ExpoSpeechRecognitionErrorCode, string>> = {
   'not-allowed': 'Sem permissão para usar o microfone. Activa-a nas definições do telemóvel ou do browser.',
-  'service-not-allowed': 'A voz não está disponível aqui. Usa o microfone do teclado para ditar.',
+  // No iPhone, sem internet o erro é este (e não "network")
+  'service-not-allowed':
+    'A voz não funcionou. Confirma se tens internet (dados móveis ou Wi-Fi). Usa o microfone do teclado para ditar.',
   'no-speech': 'Não ouvi nada. Toca no microfone e fala logo a seguir.',
   'speech-timeout': 'Não ouvi nada. Toca no microfone e fala logo a seguir.',
   'audio-capture': 'Não foi possível usar o microfone.',
-  network: 'A voz precisa de internet. Verifica a ligação e tenta de novo.',
+  network: OFFLINE_MESSAGE,
   'language-not-supported': 'O português não está disponível para voz neste dispositivo.',
   busy: 'O microfone está ocupado. Tenta de novo.',
 };
@@ -105,7 +112,8 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
   useSpeechRecognitionEvent('error', (event) => {
     if (recognizerOwner.current !== owner) return;
     if (event.error !== 'aborted') {
-      setError(ERROR_MESSAGES[event.error] ?? 'Não foi possível reconhecer a voz. Tenta de novo.');
+      const offline = !isOnlineNow() && event.error !== 'not-allowed';
+      setError(offline ? OFFLINE_MESSAGE : (ERROR_MESSAGES[event.error] ?? 'Não foi possível reconhecer a voz. Tenta de novo.'));
     }
     finish();
   });
@@ -148,6 +156,11 @@ export function useVoiceInput(onResult: (text: string) => void, lang = 'pt-PT'):
     if (recognizerOwner.current && recognizerOwner.current !== owner) ExpoSpeechRecognitionModule.abort();
 
     if (Platform.OS === 'web') {
+      // Sem rede a voz do browser nem chega a funcionar: diz logo o que fazer
+      if (!isOnlineNow()) {
+        setError(OFFLINE_MESSAGE);
+        return;
+      }
       // Na web o pedido de microfone é feito pelo próprio browser, e o iOS exige que start()
       // aconteça no mesmo toque (sem await antes).
       begin();

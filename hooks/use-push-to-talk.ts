@@ -69,7 +69,8 @@ const MAX_RESTARTS = 2;
 
 const FATAL: Record<string, string> = {
   'not-allowed': 'Sem permissão para usar o microfone. Activa-a nas definições do browser.',
-  'service-not-allowed': 'A voz não funciona aqui. Podes escrever as ordens no menu.',
+  'service-not-allowed':
+    'A voz não funcionou. Confirma se tens internet (dados móveis ou Wi-Fi). Podes ditar com o teclado no menu.',
   'audio-capture': 'Não foi possível usar o microfone.',
   'language-not-supported': 'O português não está disponível para voz neste dispositivo.',
 };

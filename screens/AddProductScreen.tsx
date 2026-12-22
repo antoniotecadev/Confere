@@ -46,6 +46,7 @@ import {
   ReaderError,
 } from '@/utils/label-ocr';
 import { parseLabel } from '@/utils/label-parser';
+import { NO_INTERNET } from '@/utils/offline-message';
 import { requireEditAccess } from '@/utils/paywall';
 import { toPersistableImageUri } from '@/utils/persistable-image';
 import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
@@ -248,7 +249,7 @@ export default function AddProductScreen() {
         setCameraOpen(false);
         showToast(
           error instanceof ReaderError && error.offline
-            ? 'Para ler etiquetas precisas de internet só da primeira vez. Liga os dados e tenta de novo.'
+            ? `${NO_INTERNET} A leitura de etiquetas só precisa de internet da primeira vez.`
             : 'Não foi possível preparar a leitura de etiquetas. Tenta de novo.',
           { tone: 'danger' },
         );

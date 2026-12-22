@@ -98,7 +98,7 @@ export default function AdminLoginScreen() {
     }
 
     if (result.error === 'network_error') {
-      showToast('Sem ligação ao servidor. Verifica a tua internet.', { tone: 'danger' });
+      showToast('Sem ligação ao servidor. Confirma se tens internet (dados móveis ou Wi-Fi).', { tone: 'danger' });
       return;
     }
 

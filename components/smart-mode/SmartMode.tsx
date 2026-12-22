@@ -12,6 +12,7 @@ import { isOnlineNow, useOnline } from '@/hooks/use-online';
 import { usePushToTalk, type TalkMode, type TalkResult } from '@/hooks/use-push-to-talk';
 import { isChromeIOS, isIOSWeb, isStandalone, openInChrome } from '@/utils/browser';
 import type { CartItem } from '@/utils/carts-storage';
+import { NO_INTERNET } from '@/utils/offline-message';
 import { formatKz } from '@/utils/price';
 import { DEFAULT_SMART_PREFS, loadSmartPrefs, saveSmartPrefs, type SmartModePrefs } from '@/utils/smart-mode-prefs';
 import { findBestMatch } from '@/utils/text-match';
@@ -517,7 +518,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     setTrouble(null);
     setKeyboardMode(true);
     playSound('ask');
-    respond('Sem internet, a voz do Confere não funciona. Usa o microfone do teclado.', 'warning');
+    respond(`${NO_INTERNET} Até lá, usa o microfone do teclado.`, 'warning');
   };
 
   const hold = (mode: TalkMode = 'any') => {
@@ -557,7 +558,7 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
       if (!prefsRef.current.introSeen) updatePrefs({ introSeen: true });
       respond(
         offline
-          ? 'Sem internet: toca no campo e usa o microfone do teclado.'
+          ? `${NO_INTERNET} Até lá, toca no campo e usa o microfone do teclado.`
           : 'Toca no botão e diz o produto e o preço. Também podes segurar enquanto falas.',
       );
     },

@@ -388,7 +388,7 @@ class PremiumServiceClass {
       console.error('Erro ao enviar pagamento:', error);
       return {
         success: false,
-        message: 'Não foi possível enviar o pagamento. Verifica a ligação à internet.'
+        message: 'Não foi possível enviar o pagamento. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.'
       };
     }
   }

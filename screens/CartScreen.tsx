@@ -12,6 +12,7 @@ import {
   Chip,
   EmptyState,
   IconButton,
+  SwipeToDelete,
   ImageViewer,
   Money,
   Screen,
@@ -85,6 +86,15 @@ export default function CartScreen() {
     if (spoken.price) setQuickPrice(spoken.price);
     setQuickError(null);
   });
+  const listRef = useRef<FlatList<CartItem>>(null);
+  // O microfone do rodapé faz o mesmo que o do campo; sobe a lista para se verem os campos a encher
+  const footerVoice = {
+    ...quickVoice,
+    toggle: () => {
+      if (!quickVoice.listening) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      quickVoice.toggle();
+    },
+  };
   const priceVoice = useVoiceInput((text) => {
     const price = extractPrice(text);
     if (price) {
@@ -139,8 +149,8 @@ export default function CartScreen() {
     showToast('Produto actualizado', { tone: 'success' });
   };
 
-  const removeItem = async (item: CartItem) => {
-    if (!(await requireEditAccess())) return;
+  const removeItem = async (item: CartItem): Promise<boolean> => {
+    if (!(await requireEditAccess())) return false;
     setEditing(null);
     // A foto só é apagada se a pessoa não desfizer
     const index = await removeFromCart(item);
@@ -148,6 +158,7 @@ export default function CartScreen() {
       duration: UNDO_MS - 500,
       action: { label: 'Desfazer', onPress: () => void restoreItem(item, index) },
     });
+    return true;
   };
 
   const openPricing = async (item: CartItem) => {
@@ -293,17 +304,21 @@ export default function CartScreen() {
             <Text style={styles.totalLabel}>Total</Text>
             <Money value={total} size={narrow ? 'subtitle' : 'title'} />
           </View>
-          <Button
-            title={narrow ? 'Conferir' : 'Terminar e conferir'}
+          <VoiceButton voice={footerVoice} label={quickField === 'price' ? 'preço' : 'nome e preço'} size={48} />
+          <IconButton
             icon="checkmark-done"
-            block={false}
+            label="Terminar e conferir"
+            variant="filled"
+            size={26}
             disabled={!items.length}
             onPress={() => router.push(checkCartRoute(cartId))}
+            style={styles.checkButton}
           />
         </View>
       }
     >
       <FlatList
+        ref={listRef}
         data={visibleItems}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
@@ -313,13 +328,16 @@ export default function CartScreen() {
         keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
         renderItem={({ item }) => (
-          <ProductRow
-            item={item}
-            onEdit={() => openEdit(item)}
-            onSetPrice={() => openPricing(item)}
-            onQuantity={(delta) => changeQuantity(item, delta)}
-            onViewImage={() => item.imageUri && setViewImage(item.imageUri)}
-          />
+          // Atalho: arrastar para a esquerda apaga (com "Desfazer"); apagar no editor continua igual
+          <SwipeToDelete label={item.name} onDelete={() => removeItem(item)}>
+            <ProductRow
+              item={item}
+              onEdit={() => openEdit(item)}
+              onSetPrice={() => openPricing(item)}
+              onQuantity={(delta) => changeQuantity(item, delta)}
+              onViewImage={() => item.imageUri && setViewImage(item.imageUri)}
+            />
+          </SwipeToDelete>
         )}
         ListEmptyComponent={
           <EmptyState
@@ -644,6 +662,7 @@ const makeStyles = (t: Theme) =>
     stepperValue: { ...t.type.bodyStrong, minWidth: 24, textAlign: 'center', color: t.colors.text },
     stepperValueLarge: { ...t.type.subtitle, minWidth: 40 },
     footerRow: { flexDirection: 'row', alignItems: 'center', gap: t.space.sm },
+    checkButton: { width: 48, height: 48, borderRadius: 24 },
     totalLabel: { ...t.type.caption, color: t.colors.textMuted },
     sheetBody: { gap: t.space.md, paddingBottom: t.space.xs },
     quantityField: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
