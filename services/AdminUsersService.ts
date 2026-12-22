@@ -9,8 +9,12 @@
  */
 
 import { database } from '@/config/firebaseConfig';
+import { withTimeout } from '@/services/network';
 import { get, ref, serverTimestamp, update } from 'firebase/database';
 import { AuditLogService } from './AuditLogService';
+
+/** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
+const TIMEOUT_MS = 15_000;
 
 export interface AdminUserData {
   userId: string;
@@ -39,52 +43,42 @@ export class AdminUsersService {
 
   /**
    * Busca dados de um utilizador pelo ID.
-   * Retorna null se não existir.
+   * Retorna null se não existir; falha de rede ou de permissão lança erro (não é "não existe").
    */
   static async getUserById(userId: string): Promise<AdminUserData | null> {
-    try {
-      const userRef = ref(database, `users/${userId}`);
-      const snap = await get(userRef);
+    const userRef = ref(database, `users/${userId}`);
+    const snap = await withTimeout(get(userRef), TIMEOUT_MS, 'procurar utilizador');
 
-      if (!snap.exists()) return null;
+    if (!snap.exists()) return null;
 
-      const data = snap.val();
-      return {
-        userId,
-        isPremium:     !!data.isPremium,
-        status:        data.status ?? null,
-        expiresAt:     data.expiresAt ?? null,
-        paymentMethod: data.paymentMethod ?? null,
-        updatedAt:     data.updatedAt ?? null,
-      };
-    } catch (error) {
-      console.error('[AdminUsers] Erro ao buscar utilizador:', error);
-      return null;
-    }
+    const data = snap.val();
+    return {
+      userId,
+      isPremium:     !!data.isPremium,
+      status:        data.status ?? null,
+      expiresAt:     data.expiresAt ?? null,
+      paymentMethod: data.paymentMethod ?? null,
+      updatedAt:     data.updatedAt ?? null,
+    };
   }
 
   /**
    * Busca todos os pagamentos de um utilizador específico.
    */
   static async getUserPayments(userId: string): Promise<AdminUserPayment[]> {
-    try {
-      const paymentsRef = ref(database, `payments/${userId}`);
-      const snap = await get(paymentsRef);
+    const paymentsRef = ref(database, `payments/${userId}`);
+    const snap = await withTimeout(get(paymentsRef), TIMEOUT_MS, 'procurar pagamentos');
 
-      if (!snap.exists()) return [];
+    if (!snap.exists()) return [];
 
-      const data = snap.val() as Record<string, Omit<AdminUserPayment, 'id'>>;
-      const list: AdminUserPayment[] = Object.entries(data).map(([id, p]) => ({
-        id,
-        ...p,
-      }));
+    const data = snap.val() as Record<string, Omit<AdminUserPayment, 'id'>>;
+    const list: AdminUserPayment[] = Object.entries(data).map(([id, p]) => ({
+      id,
+      ...p,
+    }));
 
-      // Ordenar por data decrescente
-      return list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-    } catch (error) {
-      console.error('[AdminUsers] Erro ao buscar pagamentos:', error);
-      return [];
-    }
+    // Ordenar por data decrescente
+    return list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
   }
 
   /**
@@ -99,20 +93,20 @@ export class AdminUsersService {
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const userRef = ref(database, `users/${userId}`);
-      const snap    = await get(userRef);
+      const snap    = await withTimeout(get(userRef), TIMEOUT_MS, 'ler utilizador');
 
       const now          = Date.now();
       const currentExpiry: number = snap.exists() ? (snap.val().expiresAt ?? 0) : 0;
       const base         = currentExpiry > now ? currentExpiry : now;
       const expiresAt    = base + durationDays * 24 * 60 * 60 * 1000;
 
-      await update(userRef, {
+      await withTimeout(update(userRef, {
         isPremium:     true,
         status:        'approved',
         expiresAt,
         paymentMethod: 'admin',
         updatedAt:     serverTimestamp(),
-      });
+      }), TIMEOUT_MS, 'activar Premium');
 
       AuditLogService.log({
         action:       'premium_activate',
@@ -139,12 +133,12 @@ export class AdminUsersService {
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const userRef = ref(database, `users/${userId}`);
-      await update(userRef, {
+      await withTimeout(update(userRef, {
         isPremium:  false,
         status:     'inactive',
         expiresAt:  null,
         updatedAt:  serverTimestamp(),
-      });
+      }), TIMEOUT_MS, 'desactivar Premium');
 
       AuditLogService.log({
         action:       'premium_deactivate',

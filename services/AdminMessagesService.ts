@@ -8,7 +8,11 @@
  */
 
 import { database } from '@/config/firebaseConfig';
+import { withTimeout } from '@/services/network';
 import { endBefore, get, limitToLast, onValue, orderByChild, query, ref, serverTimestamp, update } from 'firebase/database';
+
+/** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
+const TIMEOUT_MS = 15_000;
 import { Linking } from 'react-native';
 import { AuditLogService } from './AuditLogService';
 
@@ -41,7 +45,7 @@ export class AdminMessagesService {
    * Usa orderByChild('timestamp') + limitToLast directamente em contacts/ (nó já plano).
    * Devolve a função de cancelamento.
    */
-  static subscribeToFirstPage(callback: (page: MessagesPage) => void): () => void {
+  static subscribeToFirstPage(callback: (page: MessagesPage) => void, onError?: (error: Error) => void): () => void {
     const contactsRef = ref(database, 'contacts');
     const q = query(contactsRef, orderByChild('timestamp'), limitToLast(PAGE_SIZE + 1));
 
@@ -71,7 +75,8 @@ export class AdminMessagesService {
       },
       (error) => {
         console.error('[AdminMessages] Firebase onValue error:', error);
-        callback({ messages: [], hasMore: false, cursor: null });
+        if (onError) onError(error);
+        else callback({ messages: [], hasMore: false, cursor: null });
       }
     );
 
@@ -92,7 +97,7 @@ export class AdminMessagesService {
         limitToLast(PAGE_SIZE + 1)
       );
 
-      const snapshot = await get(q);
+      const snapshot = await withTimeout(get(q), TIMEOUT_MS, 'carregar mais');
       if (!snapshot.exists()) return { messages: [], hasMore: false, cursor: null };
 
       const messages: AdminMessage[] = [];
@@ -113,7 +118,7 @@ export class AdminMessagesService {
       return { messages: result, hasMore, cursor: newCursor };
     } catch (err) {
       console.error('[AdminMessages] Erro ao carregar mais:', err);
-      return { messages: [], hasMore: false, cursor: null };
+      throw err;
     }
   }
 
@@ -135,11 +140,15 @@ export class AdminMessagesService {
   ): Promise<{ success: boolean; message?: string }> {
     try {
       const msgRef = ref(database, `contacts/${message.id}`);
-      await update(msgRef, {
-        status:      'responded',
-        respondedAt: serverTimestamp(),
-        respondedBy: adminEmail,
-      });
+      await withTimeout(
+        update(msgRef, {
+          status:      'responded',
+          respondedAt: serverTimestamp(),
+          respondedBy: adminEmail,
+        }),
+        TIMEOUT_MS,
+        'marcar como respondida'
+      );
 
       AuditLogService.log({
         action:        'contact_message_respond',

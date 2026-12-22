@@ -23,7 +23,12 @@ const plural = (n: number, word: string) => `${n} ${word}${n !== 1 ? 's' : ''}`;
 export default function AdminLoginScreen() {
   const t = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const { setAdminUser } = useAdmin();
+  const { adminUser, setAdminUser } = useAdmin();
+
+  // Já há sessão de admin (ex.: recarregou a página): vai directo ao painel
+  useEffect(() => {
+    if (adminUser) router.replace('/admin');
+  }, [adminUser]);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -74,7 +79,11 @@ export default function AdminLoginScreen() {
 
     if (result.success && result.user) {
       setAdminUser(result.user);
-      router.replace('/admin');
+      return;
+    }
+
+    if (result.error === 'not_admin') {
+      showToast('Esta conta não tem acesso ao painel. Fala com o responsável do Confere.', { tone: 'danger' });
       return;
     }
 

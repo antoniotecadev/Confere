@@ -79,6 +79,8 @@ export default function AdminPaymentsScreen() {
   const [cursor, setCursor] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<FilterTab>('pending');
   const [loadError, setLoadError] = useState(false);
+  // Todos os pendentes (não só os da 1.ª página): contadores e filtro "Pendentes"
+  const [pendingPayments, setPendingPayments] = useState<AdminPayment[]>([]);
 
   // Comprovativo em ecrã completo
   const [receiptModal, setReceiptModal] = useState<string | null>(null);
@@ -106,7 +108,14 @@ export default function AdminPaymentsScreen() {
       setIsRefreshing(false);
     }, 10_000);
 
-    unsubscribeRef.current = AdminPaymentsService.subscribeToFirstPage((page: PaymentsPage) => {
+    const failed = () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      setLoadError(true);
+      setIsLoading(false);
+      setIsRefreshing(false);
+    };
+    const stopPending = AdminPaymentsService.subscribeToPending(setPendingPayments, failed);
+    const stopPage = AdminPaymentsService.subscribeToFirstPage((page: PaymentsPage) => {
       if (timeoutRef.current) clearTimeout(timeoutRef.current);
       // Actualiza só a 1.ª página (em tempo real); mantém os mais antigos carregados com "Carregar mais"
       setAllPayments((prev) => {
@@ -120,7 +129,11 @@ export default function AdminPaymentsScreen() {
       setCursor(page.cursor);
       setIsLoading(false);
       setIsRefreshing(false);
-    });
+    }, failed);
+    unsubscribeRef.current = () => {
+      stopPending();
+      stopPage();
+    };
   }, []);
 
   useEffect(() => {
@@ -135,15 +148,20 @@ export default function AdminPaymentsScreen() {
   const loadMore = async () => {
     if (!hasMore || isLoadingMore || cursor === null) return;
     setIsLoadingMore(true);
-    const page = await AdminPaymentsService.loadNextPage(cursor);
-    setAllPayments((prev) => [
-      ...prev,
-      // Evitar duplicados por concorrência com a subscrição em tempo real
-      ...page.payments.filter((np) => !prev.some((p) => p.id === np.id)),
-    ]);
-    setHasMore(page.hasMore);
-    if (page.cursor !== null) setCursor(page.cursor);
-    setIsLoadingMore(false);
+    try {
+      const page = await AdminPaymentsService.loadNextPage(cursor);
+      setAllPayments((prev) => [
+        ...prev,
+        // Evitar duplicados por concorrência com a subscrição em tempo real
+        ...page.payments.filter((np) => !prev.some((p) => p.id === np.id)),
+      ]);
+      setHasMore(page.hasMore);
+      if (page.cursor !== null) setCursor(page.cursor);
+    } catch {
+      showToast('Não foi possível carregar mais. Confirma a ligação e tenta outra vez.', { tone: 'danger' });
+    } finally {
+      setIsLoadingMore(false);
+    }
   };
 
   const onRefresh = () => {
@@ -156,9 +174,14 @@ export default function AdminPaymentsScreen() {
   };
 
   // ── Lista filtrada ──────────────────────────────────────────────────────────
-  const displayed = activeTab === 'all' ? allPayments : allPayments.filter((p) => p.status === activeTab);
+  const displayed =
+    activeTab === 'all'
+      ? allPayments
+      : activeTab === 'pending'
+        ? pendingPayments
+        : allPayments.filter((p) => p.status === activeTab);
 
-  const pendingCount = AdminPaymentsService.countPending(allPayments);
+  const pendingCount = pendingPayments.length;
   const approvedCount = allPayments.filter((p) => p.status === 'approved').length;
   const rejectedCount = allPayments.filter((p) => p.status === 'rejected').length;
 
@@ -181,9 +204,13 @@ export default function AdminPaymentsScreen() {
 
   const handleApprove = (payment: AdminPayment) => {
     const duration = AdminPaymentsService.formatDuration(payment.durationDays);
+    // Os pagamentos novos já são validados pelas regras; os antigos podem ter preços antigos
+    const warning = AdminPaymentsService.matchingPlan(payment)
+      ? ''
+      : '\n\nAtenção: este valor não corresponde a nenhum plano actual. Aprova só se o comprovativo confirmar este valor.';
     Alert.alert(
       'Aprovar pagamento?',
-      `Utilizador: ...${payment.userId.slice(-8)}\nPlano: ${duration}\nValor: ${formatKz(payment.amount)}\n\nO Premium fica activo já.`,
+      `Utilizador: ...${payment.userId.slice(-8)}\nPlano: ${duration}\nValor: ${formatKz(payment.amount)}\n\nConfirma que o comprovativo no WhatsApp tem este ID e este valor. O Premium fica activo já.${warning}`,
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Aprovar', style: 'default', onPress: () => processApprove(payment) },
@@ -270,8 +297,8 @@ export default function AdminPaymentsScreen() {
             </Pressable>
           ) : (
             <View style={styles.noReceipt}>
-              <Ionicons name="image-outline" size={20} color={t.colors.textSubtle} />
-              <Text style={styles.muted}>Sem comprovativo</Text>
+              <Ionicons name="logo-whatsapp" size={20} color={t.colors.textSubtle} />
+              <Text style={styles.muted}>Comprovativo enviado pelo WhatsApp, com este ID</Text>
             </View>
           )}
 

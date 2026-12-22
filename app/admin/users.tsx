@@ -72,27 +72,41 @@ export default function AdminUsersScreen() {
     setPayments([]);
     setNotFound(false);
 
-    const [user, userPayments] = await Promise.all([
-      AdminUsersService.getUserById(id),
-      AdminUsersService.getUserPayments(id),
-    ]);
+    let user: AdminUserData | null;
+    let userPayments: AdminUserPayment[];
+    try {
+      [user, userPayments] = await Promise.all([
+        AdminUsersService.getUserById(id),
+        AdminUsersService.getUserPayments(id),
+      ]);
+    } catch (error) {
+      console.error('[AdminUsers] Erro na pesquisa:', error);
+      setIsSearching(false);
+      showToast('Não foi possível pesquisar. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.', {
+        tone: 'danger',
+      });
+      return;
+    }
 
     setIsSearching(false);
 
-    if (!user) {
+    // Só pagou (ainda sem perfil Premium): mostra na mesma, para se poder activar
+    if (!user && !userPayments.length) {
       setNotFound(true);
       return;
     }
 
-    setUserData(user);
+    setUserData(
+      user ?? { userId: id, isPremium: false, status: null, expiresAt: null, paymentMethod: null, updatedAt: null }
+    );
     setPayments(userPayments);
   };
 
   // ── Activar / estender Premium ─────────────────────────────────────────────
   const handleActivatePlan = () => {
-    const status = payments[0]?.status;
-    if (status === 'rejected' || status === 'pending' || status === 'expired' || status === null) {
-      showToast(`Não é possível activar o Premium: o pagamento está "${status}".`, { tone: 'danger' });
+    // Com um pagamento à espera, o certo é aprová-lo (fica registado com o valor pago)
+    if (payments[0]?.status === 'pending') {
+      showToast('Este utilizador tem um pagamento pendente: aprova-o em Pagamentos.', { tone: 'danger' });
       return;
     }
 

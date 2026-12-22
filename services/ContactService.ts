@@ -1,4 +1,6 @@
 import { database } from '@/config/firebaseConfig';
+import { isOnline, withTimeout } from '@/services/network';
+import { NO_INTERNET } from '@/utils/offline-message';
 import { push, ref } from 'firebase/database';
 import { Linking } from 'react-native';
 import { UserService } from './UserService';
@@ -48,6 +50,10 @@ export class ContactService {
         };
       }
 
+      if (!(await isOnline())) {
+        return { success: false, message: `${NO_INTERNET} Depois envia outra vez.` };
+      }
+
       // Obter ID do usuário
       const userId = await UserService.getUserId();
 
@@ -63,7 +69,7 @@ export class ContactService {
 
       // Salvar no Firebase
       const contactsRef = ref(database, 'contacts');
-      await push(contactsRef, contactData);
+      await withTimeout(Promise.resolve(push(contactsRef, contactData)), 15_000, 'enviar mensagem');
 
       return {
         success: true,
@@ -73,7 +79,7 @@ export class ContactService {
       console.error('Erro ao enviar mensagem de contacto:', error);
       return {
         success: false,
-        message: 'Não foi possível enviar a mensagem. Tenta outra vez mais tarde.',
+        message: 'Não foi possível enviar a mensagem. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.',
       };
     }
   }

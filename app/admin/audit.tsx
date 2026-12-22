@@ -17,6 +17,8 @@ import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View } from 're
 import { AppHeader, Button, Card, Chip, EmptyState, Screen, SkeletonList } from '@/components/ui';
 import type { Theme } from '@/constants/theme';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { withTimeout } from '@/services/network';
+import { showToast } from '@/utils/toast';
 import { ADMIN_MAX_WIDTH } from './_layout';
 
 const PAGE_SIZE = 30;
@@ -91,15 +93,29 @@ export default function AdminAuditScreen() {
   const [activeTab, setActiveTab] = useState<FilterTab>('all');
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   // ── Subscrição em tempo real (1.ª página) ─────────────────────────────────
   const subscribe = useCallback(() => {
     if (unsubscribeRef.current) unsubscribeRef.current();
 
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    const failed = (error?: Error) => {
+      if (error) console.error('[AdminAudit] Erro ao carregar:', error);
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      setLoadError(true);
+      setIsLoading(false);
+      setIsRefreshing(false);
+    };
+    // Sem resposta em 10 s (sem rede): mostra o erro em vez de carregar para sempre
+    timeoutRef.current = setTimeout(() => failed(), 10_000);
+
     const logsRef = ref(database, 'audit_logs');
     const q = query(logsRef, orderByChild('clientTimestamp'), limitToLast(PAGE_SIZE + 1));
 
     unsubscribeRef.current = onValue(q, (snapshot) => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
       const entries: AuditEntry[] = [];
       if (snapshot.exists()) {
         snapshot.forEach((child) => {
@@ -118,8 +134,14 @@ export default function AdminAuditScreen() {
       setCursor(cur);
       setIsLoading(false);
       setIsRefreshing(false);
-    });
+    }, failed);
   }, []);
+
+  const retry = () => {
+    setLoadError(false);
+    setIsLoading(true);
+    subscribe();
+  };
 
   // ── Carregar página seguinte ───────────────────────────────────────────────
   const loadMore = async () => {
@@ -128,7 +150,7 @@ export default function AdminAuditScreen() {
     try {
       const logsRef = ref(database, 'audit_logs');
       const q = query(logsRef, orderByChild('clientTimestamp'), endBefore(cursor), limitToLast(PAGE_SIZE + 1));
-      const snapshot = await get(q);
+      const snapshot = await withTimeout(get(q), 15_000, 'carregar mais');
       if (!snapshot.exists()) {
         setHasMore(false);
         return;
@@ -145,6 +167,7 @@ export default function AdminAuditScreen() {
       if (cur !== null) setCursor(cur);
     } catch (err) {
       console.error('[AdminAudit] Erro ao carregar mais:', err);
+      showToast('Não foi possível carregar mais. Confirma a ligação e tenta outra vez.', { tone: 'danger' });
     } finally {
       setIsLoadingMore(false);
     }
@@ -154,6 +177,7 @@ export default function AdminAuditScreen() {
     subscribe();
     return () => {
       unsubscribeRef.current?.();
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
   }, [subscribe]);
 
@@ -251,6 +275,20 @@ export default function AdminAuditScreen() {
     return (
       <Screen header={header} contentStyle={styles.constrained}>
         <SkeletonList rows={6} />
+      </Screen>
+    );
+  }
+
+  // ── Erro de ligação ─────────────────────────────────────────────────────────
+  if (loadError) {
+    return (
+      <Screen header={header} contentStyle={styles.constrained}>
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Erro de ligação"
+          message="Não foi possível carregar. Confirma se tens internet (dados móveis ou Wi-Fi) e se a tua conta está na lista de administradores."
+          action={{ label: 'Tentar novamente', icon: 'refresh', onPress: retry }}
+        />
       </Screen>
     );
   }

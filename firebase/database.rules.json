@@ -1,0 +1,96 @@
+{
+  "rules": {
+    // ════════════════════════════════════════════════════════════
+    // Regras da Realtime Database do Confere.
+    // Publicar em: Consola Firebase → Realtime Database → Regras (copiar este ficheiro inteiro).
+    //
+    // Administradores: só as contas cujo UID está em admins/{uid} = true.
+    // (Adicionar à mão na consola: Realtime Database → Dados → admins → <UID> : true.
+    //  O UID está em Authentication → Utilizadores.)
+    //
+    // ATENÇÃO: os preços dos planos aparecem em payments e payments_index. Se mudares um preço
+    // em constants/plans.ts, muda-o também aqui, senão os pagamentos novos são recusados.
+    // ════════════════════════════════════════════════════════════
+
+    // admins/{uid}: cada admin só consegue ler a sua própria entrada. Ninguém escreve pela app.
+    "admins": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": false
+      }
+    },
+
+    // users/{userId}: o estado Premium.
+    //   - Leitura: qualquer app (o ID do dispositivo é impossível de adivinhar).
+    //   - Escrita: só admins. A app só pode criar trialStartedAt (uma vez).
+    "users": {
+      "$userId": {
+        ".read": true,
+        ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
+        ".validate": "newData.hasChildren(['isPremium', 'status']) || newData.hasChildren(['status', 'updatedAt']) || newData.hasChildren(['trialStartedAt'])",
+        "trialStartedAt": {
+          ".read": true,
+          ".write": "!data.exists() && newData.isNumber() && newData.val() <= now"
+        }
+      }
+    },
+
+    // payments/{userId}/{paymentId}
+    //   - A lista completa: só admins. Os pagamentos de um utilizador: a app dele.
+    //   - Criar: a app, só como 'pending' e com o preço certo de um plano.
+    //   - Aprovar/recusar: só admins, e só enquanto estiver 'pending' (não se aprova duas vezes).
+    "payments": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      "$userId": {
+        ".read": true,
+        "$paymentId": {
+          ".write": "(!data.exists() && newData.child('status').val() === 'pending') || (auth != null && root.child('admins').child(auth.uid).val() === true && data.child('status').val() === 'pending' && newData.exists())",
+          ".validate": "newData.hasChildren(['amount', 'durationDays', 'status', 'createdAt']) && (data.exists() || (newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))"
+        }
+      }
+    },
+
+    // payments_index/{paymentId}: lista plana para o painel (paginação e pendentes). Só admins lêem.
+    "payments_index": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".indexOn": ["createdAt", "status"],
+      "$paymentId": {
+        ".write": "(!data.exists() && newData.child('status').val() === 'pending') || (auth != null && root.child('admins').child(auth.uid).val() === true && data.child('status').val() === 'pending' && newData.exists())",
+        ".validate": "newData.hasChildren(['userId', 'amount', 'durationDays', 'status', 'createdAt']) && (data.exists() || (newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))"
+      }
+    },
+
+    // contacts/{contactId}: mensagens do "Fala connosco".
+    "contacts": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".indexOn": ["timestamp"],
+      "$contactId": {
+        ".write": "(auth != null && root.child('admins').child(auth.uid).val() === true) || (!data.exists() && newData.child('status').val() === 'pending')",
+        ".validate": "newData.hasChildren(['userId', 'whatsappNumber', 'message', 'subject', 'timestamp', 'status'])"
+      }
+    },
+
+    // audit_logs/{logId}: só admins lêem. Qualquer app cria (para registar logins falhados);
+    // depois de criado, ninguém edita nem apaga.
+    "audit_logs": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".indexOn": ["clientTimestamp"],
+      "$logId": {
+        ".write": "!data.exists()",
+        ".validate": "newData.hasChildren(['action', 'adminEmail', 'timestamp'])",
+        "action": { ".validate": "newData.isString()" },
+        "adminEmail": { ".validate": "newData.isString()" },
+        "adminUid": { ".validate": "newData.isString() || newData.val() === null" },
+        "targetUserId": { ".validate": "newData.isString()" },
+        "details": { ".validate": "newData.isString() || newData.hasChildren()" },
+        "timestamp": { ".validate": "newData.val() !== null" },
+        "clientTimestamp": { ".validate": "newData.isNumber()" },
+        "deviceInfo": { ".validate": "newData.isString() || newData.hasChildren()" },
+        "$other": { ".validate": false }
+      }
+    },
+
+    // Tudo o resto: fechado
+    "$other": { ".read": false, ".write": false }
+  }
+}

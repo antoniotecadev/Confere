@@ -7,9 +7,10 @@
 
 import { AdminAuthService } from '@/services/AdminAuthService';
 import * as Clipboard from 'expo-clipboard';
-import { router, Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, usePathname } from 'expo-router';
 import { User } from 'firebase/auth';
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { ActivityIndicator, View } from 'react-native';
 
 import { useTheme } from '@/hooks/use-theme';
 import { showToast } from '@/utils/toast';
@@ -46,21 +47,28 @@ export async function copyWithToast(text: string, label: string) {
 // ─── Layout ───────────────────────────────────────────────────────────────────
 export default function AdminLayout() {
   const t = useTheme();
-  const [adminUser, setAdminUser] = useState<User | null>(
-    AdminAuthService.getCurrentUser()
-  );
+  const pathname = usePathname();
+  const [adminUser, setAdminUser] = useState<User | null>(null);
+  // Ao recarregar ou abrir um link directo, o Firebase demora um instante a recuperar a sessão
+  const [checking, setChecking] = useState(true);
 
-  // Verificar auth sempre que o layout ganhar foco
-  useFocusEffect(
-    useCallback(() => {
-      const user = AdminAuthService.getCurrentUser();
-      if (!user) {
-        router.replace('/admin/login');
-      } else {
-        setAdminUser(user);
-      }
-    }, [])
-  );
+  useEffect(() => {
+    let cancelled = false;
+    AdminAuthService.restoreSession().then((user) => {
+      if (cancelled) return;
+      setAdminUser(user);
+      setChecking(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const onLogin = pathname === '/admin/login';
+  // Sem sessão de admin: só o ecrã de entrada
+  useEffect(() => {
+    if (!checking && !adminUser && !onLogin) router.replace('/admin/login');
+  }, [adminUser, checking, onLogin]);
 
   const logout = async () => {
     if (adminUser) {
@@ -69,6 +77,14 @@ export default function AdminLayout() {
     setAdminUser(null);
     router.replace('/admin/login');
   };
+
+  if ((checking || !adminUser) && !onLogin) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.colors.background }}>
+        <ActivityIndicator color={t.colors.primary} accessibilityLabel="A confirmar a sessão" />
+      </View>
+    );
+  }
 
   return (
     <AdminContext.Provider value={{ adminUser, setAdminUser, logout }}>

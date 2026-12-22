@@ -11,10 +11,54 @@
 import { database } from '@/config/firebaseConfig';
 import { AuditLogService } from '@/services/AuditLogService';
 import { sendPushNotification } from '@/services/NotificationService';
-import { endBefore, get, limitToLast, onValue, orderByChild, query, ref, serverTimestamp, update } from 'firebase/database';
+import { PLANS } from '@/constants/plans';
+import { withTimeout } from '@/services/network';
+import {
+  endBefore,
+  equalTo,
+  get,
+  limitToLast,
+  onValue,
+  orderByChild,
+  query,
+  ref,
+  serverTimestamp,
+  update,
+} from 'firebase/database';
 
 // Número de pagamentos carregados por página
 const PAGE_SIZE = 20;
+/** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
+const TIMEOUT_MS = 15_000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** { a: 1 } com prefixo "x/y" → { "x/y/a": 1 }, para gravar vários sítios de uma só vez. */
+function prefixed(path: string, values: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [`${path}/${key}`, value]));
+}
+
+function failureMessage(error: unknown, verb: string): string {
+  const text = String((error as Error)?.message ?? error).toLowerCase();
+  if (text.includes('tempo esgotado')) return `Sem resposta do servidor. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta ${verb} outra vez.`;
+  if (text.includes('permission')) return `Sem permissão para ${verb}. Confirma que a tua conta está na lista de administradores.`;
+  return `Não foi possível ${verb}. Tenta outra vez.`;
+}
+
+function toPayment(id: string, p: any): AdminPayment {
+  return {
+    id,
+    userId:       p.userId       ?? '',
+    amount:       p.amount       ?? 0,
+    durationDays: p.durationDays ?? 30,
+    receiptUri:   p.receiptUri   ?? '',
+    status:       p.status       ?? 'pending',
+    createdAt:    p.createdAt    ?? 0,
+    reviewedAt:   p.reviewedAt,
+    reviewedBy:   p.reviewedBy,
+    rejectReason: p.rejectReason,
+    deviceInfo:   p.deviceInfo,
+  };
+}
 
 // ─── Tipos públicos ───────────────────────────────────────────────────────────
 export interface AdminPayment {
@@ -55,7 +99,7 @@ class AdminPaymentsServiceClass {
    * Sempre que novos pagamentos chegam, o callback é invocado com os últimos PAGE_SIZE.
    * Devolve a função de cancelamento.
    */
-  subscribeToFirstPage(callback: (page: PaymentsPage) => void): () => void {
+  subscribeToFirstPage(callback: (page: PaymentsPage) => void, onError?: (error: Error) => void): () => void {
     const indexRef = ref(database, 'payments_index');
     const q = query(indexRef, orderByChild('createdAt'), limitToLast(PAGE_SIZE + 1));
 
@@ -96,7 +140,8 @@ class AdminPaymentsServiceClass {
       },
       (error) => {
         console.error('[AdminPayments] Firebase onValue error:', error);
-        callback({ payments: [], hasMore: false, cursor: null });
+        if (onError) onError(error);
+        else callback({ payments: [], hasMore: false, cursor: null });
       }
     );
 
@@ -117,7 +162,7 @@ class AdminPaymentsServiceClass {
         limitToLast(PAGE_SIZE + 1)
       );
 
-      const snapshot = await get(q);
+      const snapshot = await withTimeout(get(q), TIMEOUT_MS, 'carregar mais');
       if (!snapshot.exists()) return { payments: [], hasMore: false, cursor: null };
 
       const result: AdminPayment[] = [];
@@ -147,7 +192,7 @@ class AdminPaymentsServiceClass {
       return { payments, hasMore, cursor: newCursor };
     } catch (err) {
       console.error('[AdminPayments] Erro ao carregar mais:', err);
-      return { payments: [], hasMore: false, cursor: null };
+      throw err;
     }
   }
 
@@ -160,10 +205,31 @@ class AdminPaymentsServiceClass {
   }
 
   /**
-   * Aprova um pagamento:
-   * 1. Actualiza payments/{userId}/{paymentId} → approved
-   * 2. Actualiza users/{userId} → isPremium, expiresAt, status
-   * 3. Regista no audit log
+   * Subscreve TODOS os pagamentos pendentes (não só a 1.ª página), para os contadores e o
+   * filtro "Pendentes". Devolve a função de cancelamento.
+   */
+  subscribeToPending(callback: (payments: AdminPayment[]) => void, onError?: (error: Error) => void): () => void {
+    const q = query(ref(database, 'payments_index'), orderByChild('status'), equalTo('pending'));
+    return onValue(
+      q,
+      (snapshot) => {
+        const result: AdminPayment[] = [];
+        snapshot.forEach((child) => {
+          result.push(toPayment(child.key!, child.val()));
+        });
+        result.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+        callback(result);
+      },
+      (error) => {
+        console.error('[AdminPayments] Erro ao ler pendentes:', error);
+        onError?.(error);
+      }
+    );
+  }
+
+  /**
+   * Aprova um pagamento: confirma que ainda está pendente e grava tudo de uma vez
+   * (pagamento, índice e Premium do utilizador). Se a gravação falhar, nada fica a meio.
    */
   async approvePayment(
     payment: AdminPayment,
@@ -172,43 +238,47 @@ class AdminPaymentsServiceClass {
   ): Promise<ApproveResult> {
     try {
       const { userId, id: paymentId, durationDays, amount } = payment;
+      const [paymentSnap, indexSnap, userSnap] = await withTimeout(
+        Promise.all([
+          get(ref(database, `payments/${userId}/${paymentId}`)),
+          get(ref(database, `payments_index/${paymentId}`)),
+          get(ref(database, `users/${userId}`)),
+        ]),
+        TIMEOUT_MS,
+        'ler pagamento'
+      );
+
+      // Outro admin (ou outro separador) pode já ter tratado deste pagamento
+      const current = paymentSnap.val();
+      if (!current) return { success: false, message: 'Este pagamento já não existe.' };
+      if (current.status !== 'pending') {
+        return { success: false, message: `Este pagamento já foi ${current.status === 'approved' ? 'aprovado' : 'recusado'}.` };
+      }
+
       const now = Date.now();
-      const expiresAt = now + durationDays * 24 * 60 * 60 * 1000;
-
-      // Obter expiração actual para extensão
-      const userSnap = await get(ref(database, `users/${userId}`));
-      const currentExpiry: number = userSnap.exists()
-        ? (userSnap.val().expiresAt ?? 0)
-        : 0;
-
-      // Se já tem premium válido, extender a partir da data actual de expiração
+      const user = userSnap.val();
+      const currentExpiry: number = user?.expiresAt ?? 0;
+      // Se já tem Premium válido, estende a partir da expiração actual
       const baseTime = currentExpiry > now ? currentExpiry : now;
-      const newExpiresAt = baseTime + durationDays * 24 * 60 * 60 * 1000;
+      const newExpiresAt = baseTime + durationDays * DAY_MS;
       const expiryLabel = new Date(newExpiresAt).toLocaleDateString('pt-AO');
 
-      // 1. Marcar pagamento como aprovado (nó do utilizador + índice plano)
-      await update(ref(database, `payments/${userId}/${paymentId}`), {
-        status:     'approved',
-        reviewedAt: serverTimestamp(),
-        reviewedBy: adminEmail,
-      });
+      const review = { status: 'approved', reviewedAt: serverTimestamp(), reviewedBy: adminEmail };
+      const changes: Record<string, unknown> = {
+        ...prefixed(`payments/${userId}/${paymentId}`, review),
+        ...prefixed(`users/${userId}`, {
+          isPremium: true,
+          status: 'approved',
+          expiresAt: newExpiresAt,
+          paymentMethod: 'multicaixa',
+          updatedAt: serverTimestamp(),
+        }),
+      };
+      // Pagamentos antigos podem não ter entrada no índice: não se cria uma incompleta
+      if (indexSnap.exists()) Object.assign(changes, prefixed(`payments_index/${paymentId}`, review));
 
-      await update(ref(database, `payments_index/${paymentId}`), {
-        status:     'approved',
-        reviewedAt: serverTimestamp(),
-        reviewedBy: adminEmail,
-      });
+      await withTimeout(update(ref(database), changes), TIMEOUT_MS, 'aprovar pagamento');
 
-      // 2. Activar / renovar Premium do utilizador
-      await update(ref(database, `users/${userId}`), {
-        isPremium:     true,
-        status:        'approved',
-        expiresAt:     newExpiresAt,
-        paymentMethod: 'multicaixa',
-        updatedAt:     serverTimestamp(),
-      });
-
-      // 3. Audit log
       await AuditLogService.log({
         action:       'payment_approve',
         adminEmail,
@@ -224,8 +294,8 @@ class AdminPaymentsServiceClass {
         },
       });
 
-      // 4. Notificar o utilizador (se tiver token guardado)
-      const pushToken: string | undefined = userSnap.exists() ? userSnap.val().pushToken : undefined;
+      // Notificar o utilizador (token do perfil, ou o que veio com o pagamento)
+      const pushToken: string | undefined = user?.pushToken ?? current.pushToken;
       if (pushToken) {
         const duration = this.formatDuration(durationDays);
         await sendPushNotification(
@@ -239,15 +309,13 @@ class AdminPaymentsServiceClass {
       return { success: true };
     } catch (err) {
       console.error('[AdminPayments] Erro ao aprovar pagamento:', err);
-      return { success: false, message: 'Erro ao aprovar. Tenta outra vez.' };
+      return { success: false, message: failureMessage(err, 'aprovar') };
     }
   }
 
   /**
-   * Rejeita um pagamento:
-   * 1. Actualiza payments/{userId}/{paymentId} → rejected
-   * 2. Actualiza users/{userId} → status: rejected (se não tiver premium activo)
-   * 3. Regista no audit log
+   * Recusa um pagamento (com motivo, que o utilizador vê no ecrã Premium).
+   * O estado do utilizador não muda: a app mostra "recusado" a partir do último pagamento.
    */
   async rejectPayment(
     payment: AdminPayment,
@@ -257,35 +325,31 @@ class AdminPaymentsServiceClass {
   ): Promise<ApproveResult> {
     try {
       const { userId, id: paymentId, amount, durationDays } = payment;
-
-      // 1. Marcar pagamento como rejeitado (nó do utilizador + índice plano)
-      await update(ref(database, `payments/${userId}/${paymentId}`), {
-        status:       'rejected',
-        reviewedAt:   serverTimestamp(),
-        reviewedBy:   adminEmail,
-        rejectReason: reason || 'Sem motivo especificado',
-      });
-
-      await update(ref(database, `payments_index/${paymentId}`), {
-        status:       'rejected',
-        reviewedAt:   serverTimestamp(),
-        reviewedBy:   adminEmail,
-        rejectReason: reason || 'Sem motivo especificado',
-      });
-
-      // 2. Verificar se utilizador não tem Premium activo antes de marcar rejected
-      const userSnap = await get(ref(database, `users/${userId}`));
-      const userData = userSnap.exists() ? userSnap.val() : null;
-      const hasActiveP = userData?.isPremium && userData?.expiresAt > Date.now();
-
-      if (!hasActiveP) {
-        await update(ref(database, `users/${userId}`), {
-          status:    'rejected',
-          updatedAt: serverTimestamp(),
-        });
+      const [paymentSnap, indexSnap, userSnap] = await withTimeout(
+        Promise.all([
+          get(ref(database, `payments/${userId}/${paymentId}`)),
+          get(ref(database, `payments_index/${paymentId}`)),
+          get(ref(database, `users/${userId}`)),
+        ]),
+        TIMEOUT_MS,
+        'ler pagamento'
+      );
+      const current = paymentSnap.val();
+      if (!current) return { success: false, message: 'Este pagamento já não existe.' };
+      if (current.status !== 'pending') {
+        return { success: false, message: `Este pagamento já foi ${current.status === 'approved' ? 'aprovado' : 'recusado'}.` };
       }
 
-      // 3. Audit log
+      const review = {
+        status:       'rejected',
+        reviewedAt:   serverTimestamp(),
+        reviewedBy:   adminEmail,
+        rejectReason: reason || 'Sem motivo especificado',
+      };
+      const changes: Record<string, unknown> = prefixed(`payments/${userId}/${paymentId}`, review);
+      if (indexSnap.exists()) Object.assign(changes, prefixed(`payments_index/${paymentId}`, review));
+      await withTimeout(update(ref(database), changes), TIMEOUT_MS, 'recusar pagamento');
+
       await AuditLogService.log({
         action:       'payment_reject',
         adminEmail,
@@ -294,8 +358,7 @@ class AdminPaymentsServiceClass {
         details: { paymentId, amount, durationDays, reason },
       });
 
-      // 4. Notificar o utilizador (se tiver token guardado)
-      const pushToken: string | undefined = userData?.pushToken;
+      const pushToken: string | undefined = userSnap.val()?.pushToken ?? current.pushToken;
       if (pushToken) {
         await sendPushNotification(
           pushToken,
@@ -308,8 +371,13 @@ class AdminPaymentsServiceClass {
       return { success: true };
     } catch (err) {
       console.error('[AdminPayments] Erro ao rejeitar pagamento:', err);
-      return { success: false, message: 'Erro ao recusar. Tenta outra vez.' };
+      return { success: false, message: failureMessage(err, 'recusar') };
     }
+  }
+
+  /** O valor e a duração correspondem a um plano actual? (Pagamentos antigos podem ter preços antigos.) */
+  matchingPlan(payment: Pick<AdminPayment, 'amount' | 'durationDays'>) {
+    return PLANS.find((plan) => plan.durationDays === payment.durationDays && plan.price === payment.amount) ?? null;
   }
 
   /** Conta quantos pagamentos têm status pending. */

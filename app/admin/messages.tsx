@@ -59,12 +59,24 @@ export default function AdminMessagesScreen() {
   const [processing, setProcessing] = useState<string | null>(null); // id da mensagem em processamento
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [loadError, setLoadError] = useState(false);
 
   // ── Subscrição em tempo real ────────────────────────────────────────────────
   const subscribe = useCallback(() => {
     if (unsubscribeRef.current) unsubscribeRef.current();
+    if (timeoutRef.current) clearTimeout(timeoutRef.current);
+    const failed = () => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      setLoadError(true);
+      setIsLoading(false);
+      setIsRefreshing(false);
+    };
+    // Sem resposta em 10 s (sem rede): mostra o erro em vez de carregar para sempre
+    timeoutRef.current = setTimeout(failed, 10_000);
 
     unsubscribeRef.current = AdminMessagesService.subscribeToFirstPage((page: MessagesPage) => {
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
       // Actualiza a 1.ª página em tempo real; mantém as páginas extra
       setAllMessages((prev) => {
         const freshIds = new Set(page.messages.map((m) => m.id));
@@ -77,24 +89,36 @@ export default function AdminMessagesScreen() {
       setCursor(page.cursor);
       setIsLoading(false);
       setIsRefreshing(false);
-    });
+    }, failed);
   }, []);
+
+  const retry = () => {
+    setLoadError(false);
+    setIsLoading(true);
+    subscribe();
+  };
 
   // ── Carregar página seguinte ─────────────────────────────────────────
   const loadMore = async () => {
     if (!hasMore || isLoadingMore || cursor === null) return;
     setIsLoadingMore(true);
-    const page = await AdminMessagesService.loadNextPage(cursor);
-    setAllMessages((prev) => [...prev, ...page.messages.filter((nm) => !prev.some((m) => m.id === nm.id))]);
-    setHasMore(page.hasMore);
-    if (page.cursor !== null) setCursor(page.cursor);
-    setIsLoadingMore(false);
+    try {
+      const page = await AdminMessagesService.loadNextPage(cursor);
+      setAllMessages((prev) => [...prev, ...page.messages.filter((nm) => !prev.some((m) => m.id === nm.id))]);
+      setHasMore(page.hasMore);
+      if (page.cursor !== null) setCursor(page.cursor);
+    } catch {
+      showToast('Não foi possível carregar mais. Confirma a ligação e tenta outra vez.', { tone: 'danger' });
+    } finally {
+      setIsLoadingMore(false);
+    }
   };
 
   useEffect(() => {
     subscribe();
     return () => {
       unsubscribeRef.current?.();
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
     };
   }, [subscribe]);
 
@@ -244,6 +268,20 @@ export default function AdminMessagesScreen() {
     return (
       <Screen header={header} contentStyle={styles.constrained}>
         <SkeletonList rows={4} />
+      </Screen>
+    );
+  }
+
+  // ── Erro de ligação ─────────────────────────────────────────────────────────
+  if (loadError) {
+    return (
+      <Screen header={header} contentStyle={styles.constrained}>
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Erro de ligação"
+          message="Não foi possível carregar. Confirma se tens internet (dados móveis ou Wi-Fi) e se a tua conta está na lista de administradores."
+          action={{ label: 'Tentar novamente', icon: 'refresh', onPress: retry }}
+        />
       </Screen>
     );
   }

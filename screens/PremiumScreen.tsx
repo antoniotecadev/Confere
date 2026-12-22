@@ -83,8 +83,9 @@ const formatLastSync = (timestamp: number) => {
   return days === 1 ? 'há 1 dia' : `há ${days} dias`;
 };
 
-const receiptMessage = (plan: string, price: number) =>
+const receiptMessage = (plan: string, price: number, userId: string) =>
   `*Comprovativo de pagamento — Confere*\n\n` +
+  `ID: ${userId}\n` +
   `Plano: ${plan}\n` +
   `Valor: ${formatKz(price)}\n` +
   `Data: ${formatLongDate(Date.now())}\n\n` +
@@ -205,7 +206,7 @@ export default function PremiumScreen() {
       }
 
       // 2. Mensagem para o WhatsApp com os detalhes do pagamento
-      const waMessage = receiptMessage(selectedPackage.label, selectedPackage.price);
+      const waMessage = receiptMessage(selectedPackage.label, selectedPackage.price, userId || (await UserService.getUserId()));
 
       // 3. Abrir o WhatsApp com a mensagem já escrita
       const waUrls = [
@@ -491,7 +492,9 @@ function describeStatus(
       badge: 'Recusado',
       badgeTone: 'danger',
       title: 'Pagamento recusado',
-      body: 'Não conseguimos validar o teu pagamento. Confirma os dados e envia outra vez, ou fala connosco.',
+      body:
+        (premium.rejectReason ? `Motivo: ${premium.rejectReason}. ` : 'Não conseguimos validar o teu pagamento. ') +
+        'Confirma os dados e envia outra vez, ou fala connosco.',
     };
   }
   if (premium.status === 'expired') {

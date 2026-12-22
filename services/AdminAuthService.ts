@@ -6,11 +6,16 @@
  * - Rate limiting com bloqueio exponencial
  * - Registo de sessão e tentativas em SecureStore
  * - Sem criação de conta na app (apenas via Firebase Console)
+ * - Só entra quem está na lista admins/{uid} da base de dados (ter conta não chega)
  */
 
-import { auth } from '@/config/firebaseConfig';
+import { auth, database } from '@/config/firebaseConfig';
+import { withTimeout } from '@/services/network';
 import * as SecureStore from '@/services/secure-storage';
 import { signInWithEmailAndPassword, signOut, User } from 'firebase/auth';
+import { get, ref } from 'firebase/database';
+
+const CHECK_TIMEOUT_MS = 10_000;
 
 // ─── Chaves SecureStore ───────────────────────────────────────────────────────
 const KEY_ATTEMPTS   = 'admin_auth_attempts';   // número de tentativas falhadas
@@ -42,6 +47,8 @@ export type AdminLoginError =
   | 'invalid_credentials'
   | 'locked_out'
   | 'network_error'
+  /** A conta existe mas não está em admins/{uid}. */
+  | 'not_admin'
   | 'unknown';
 
 export interface LockoutInfo {
@@ -73,6 +80,26 @@ class AdminAuthServiceClass {
     try {
       const credential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       const user = credential.user;
+
+      // Ter conta não chega: tem de estar na lista de administradores
+      let allowed = false;
+      try {
+        allowed = await this.isAdmin(user);
+      } catch {
+        await signOut(auth);
+        return { success: false, error: 'network_error' };
+      }
+      if (!allowed) {
+        await signOut(auth);
+        const { AuditLogService } = await import('@/services/AuditLogService');
+        await AuditLogService.log({
+          action: 'admin_login_failed',
+          adminEmail: user.email ?? email,
+          adminUid: null,
+          details: { reason: 'not_admin' },
+        });
+        return { success: false, error: 'not_admin' };
+      }
 
       // Login bem-sucedido → limpar contadores de tentativas
       
@@ -142,6 +169,47 @@ class AdminAuthServiceClass {
       });
     } catch (err) {
       console.error('[AdminAuth] Erro ao fazer logout:', err);
+    }
+  }
+
+  /**
+   * A conta está em admins/{uid} = true? Sem permissão para ler (conta que não é admin, ou
+   * regras antigas sem a lista) conta como "não". Falha de rede lança erro.
+   */
+  async isAdmin(user: User): Promise<boolean> {
+    try {
+      const snapshot = await withTimeout(get(ref(database, `admins/${user.uid}`)), CHECK_TIMEOUT_MS, 'lista de admins');
+      return snapshot.val() === true;
+    } catch (error: any) {
+      if (String(error?.message ?? error).toLowerCase().includes('permission')) return false;
+      throw error;
+    }
+  }
+
+  /**
+   * Espera que o Firebase recupere a sessão guardada (ao recarregar a página ou abrir um link
+   * directo) e confirma que ainda é admin. Devolve o utilizador, ou null sem sessão válida.
+   */
+  async restoreSession(): Promise<User | null> {
+    try {
+      await withTimeout(auth.authStateReady(), CHECK_TIMEOUT_MS, 'sessão');
+    } catch {
+      // Sem resposta: segue com o que houver
+    }
+    const user: User | null = auth.currentUser;
+    if (!user) return null;
+    try {
+      if (await this.isAdmin(user)) {
+        this._currentUser = user;
+        return user;
+      }
+      await signOut(auth);
+      this._currentUser = null;
+      return null;
+    } catch {
+      // Sem rede: confia na sessão já aberta (as regras do Firebase continuam a proteger os dados)
+      this._currentUser = user;
+      return user;
     }
   }
 

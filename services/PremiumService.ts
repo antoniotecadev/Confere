@@ -38,6 +38,8 @@ export interface PremiumStatus {
   expiresAt: number | null;
   paymentMethod: 'google' | 'multicaixa' | null;
   status: 'pending' | 'approved' | 'rejected' | 'expired'  | 'inactive' | null;
+  /** Motivo escrito pelo admin quando o último pagamento foi recusado. */
+  rejectReason?: string | null;
   lastSync: number;
 }
 
@@ -212,38 +214,33 @@ class PremiumServiceClass {
   private async getPremiumStatusFromFirebase(): Promise<PremiumStatus> {
     try {
       const userId = await UserService.getUserId();
-      const userRef = ref(database, `users/${userId}`);
-      const snapshot = await get(userRef);
+      const [snapshot, paymentsSnap] = await Promise.all([
+        get(ref(database, `users/${userId}`)),
+        get(ref(database, `payments/${userId}`)),
+      ]);
 
       const now = Date.now();
+      const data = snapshot.val() ?? {};
 
-      if (!snapshot.exists()) {
-        // Usuário não existe no Firebase
-        return {
-          isPremium: false,
-          expiresAt: null,
-          paymentMethod: null,
-          status: null,
-          lastSync: now,
-        };
-      }
+      // O último pagamento diz se está "em validação" ou "recusado" (a app não escreve no perfil)
+      const payments = Object.values((paymentsSnap.val() ?? {}) as Record<string, any>);
+      const last = payments.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))[0];
 
-      const data = snapshot.val();
-
-      // Determinar status baseado nos dados
-      let status: PremiumStatus['status'] = null;
+      let status: PremiumStatus['status'] = data.status ?? null;
       let isPremium = false;
+      let rejectReason: string | null = null;
 
-      if (data.status) {
-        status = data.status;
-      }
-
-      // Verificar expiração
       if (data.expiresAt && data.expiresAt < now) {
         status = 'expired';
-        isPremium = false;
       } else if (data.status === 'approved') {
         isPremium = true;
+      }
+
+      if (!isPremium && last?.status === 'pending') {
+        status = 'pending';
+      } else if (!isPremium && last?.status === 'rejected' && (last.reviewedAt ?? last.createdAt ?? 0) > (data.updatedAt ?? 0)) {
+        status = 'rejected';
+        rejectReason = last.rejectReason ?? null;
       }
 
       return {
@@ -251,6 +248,7 @@ class PremiumServiceClass {
         expiresAt: data.expiresAt || null,
         paymentMethod: data.paymentMethod || null,
         status,
+        rejectReason,
         lastSync: now,
       };
     } catch (error) {
@@ -303,7 +301,7 @@ class PremiumServiceClass {
 
       // Lê apenas os pagamentos DESTE usuário (estrutura: payments/userId/...)
       const userPaymentsRef = ref(database, `payments/${userId}`);
-      const snapshot = await get(userPaymentsRef);
+      const snapshot = await withTimeout(get(userPaymentsRef), FIREBASE_TIMEOUT_MS, 'pagamentos pendentes');
 
       if (!snapshot.exists()) {
         return false;
@@ -321,8 +319,9 @@ class PremiumServiceClass {
 
       return false;
     } catch (error) {
+      // Sem saber, não se deixa enviar outro (evita pagamentos duplicados)
       console.error('Erro ao verificar pagamentos pendentes:', error);
-      return false;
+      throw error;
     }
   }
 
@@ -330,6 +329,8 @@ class PremiumServiceClass {
    * Envia comprovativo de pagamento Multicaixa
    */
   async submitPayment(receiptUri: string, amount: number = DEFAULT_PLAN.price, durationDays: number = DEFAULT_PLAN.durationDays): Promise<{ success: boolean; message?: string }> {
+    const offlineMessage = 'Não foi possível enviar o pagamento. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.';
+    if (!(await isOnline())) return { success: false, message: offlineMessage };
     try {
       const userId = await UserService.getUserId();
 
@@ -344,14 +345,11 @@ class PremiumServiceClass {
 
       const deviceInfo = await UserService.getDeviceInfo();
 
-      // Obter o push token do dispositivo (silencioso se falhar)
+      // Obter o push token do dispositivo (silencioso se falhar). Vai com o pagamento:
+      // a app não pode escrever no perfil (só os admins), e o admin lê-o daqui.
       const pushToken = await getExpoPushToken();
 
-      // Criar pagamento na pasta do usuário (estrutura: payments/userId/paymentId)
-      const userPaymentsRef = ref(database, `payments/${userId}`);
-      const newPaymentRef = push(userPaymentsRef);
-      const paymentId = newPaymentRef.key!;
-
+      const paymentId = push(ref(database, `payments/${userId}`)).key!;
       const payment: Record<string, unknown> = {
         amount,
         durationDays,
@@ -362,11 +360,8 @@ class PremiumServiceClass {
       };
       if (pushToken) payment.pushToken = pushToken;
 
-      await set(newPaymentRef, payment);
-
-      // Índice plano para paginação no painel admin
-      // (Firebase RTDB só permite orderByChild em nós planos)
-      const indexRef = ref(database, `payments_index/${paymentId}`);
+      // Índice plano para paginação no painel admin (o RTDB só ordena nós planos).
+      // Os dois ficam gravados de uma só vez: ou ambos, ou nenhum.
       const indexEntry: Record<string, unknown> = {
         userId,
         amount,
@@ -376,20 +371,20 @@ class PremiumServiceClass {
         createdAt: serverTimestamp(),
       };
       if (pushToken) indexEntry.pushToken = pushToken;
-      await set(indexRef, indexEntry);
 
-      // Guardar o push token no perfil do utilizador para notificações futuras
-      if (pushToken) {
-        await update(ref(database, `users/${userId}`), { pushToken });
-      }
+      await withTimeout(
+        update(ref(database), {
+          [`payments/${userId}/${paymentId}`]: payment,
+          [`payments_index/${paymentId}`]: indexEntry,
+        }),
+        FIREBASE_TIMEOUT_MS * 2,
+        'enviar pagamento'
+      );
 
       return { success: true };
     } catch (error) {
       console.error('Erro ao enviar pagamento:', error);
-      return {
-        success: false,
-        message: 'Não foi possível enviar o pagamento. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.'
-      };
+      return { success: false, message: offlineMessage };
     }
   }
 

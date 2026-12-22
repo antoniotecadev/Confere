@@ -4,7 +4,6 @@
 
 import { AdminMessagesService } from '@/services/AdminMessagesService';
 import { AdminPaymentsService } from '@/services/AdminPaymentsService';
-import { AuditLogService } from '@/services/AuditLogService';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router, type Href } from 'expo-router';
 import React, { useEffect, useRef, useState, type ComponentProps } from 'react';
@@ -68,20 +67,9 @@ export default function AdminDashboard() {
   const unsubMsgRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    // Registar visita ao painel
-    if (adminUser) {
-      AuditLogService.log({
-        action: 'user_view',
-        adminEmail: adminUser.email ?? '',
-        adminUid: adminUser.uid,
-        details: { screen: 'dashboard' },
-      });
-    }
-
-    // Contagem de pagamentos pendentes em tempo real
-    unsubscribeRef.current = AdminPaymentsService.subscribeToPayments((payments) => {
-      setPendingCount(AdminPaymentsService.countPending(payments));
-    });
+    // Contagem de TODOS os pagamentos pendentes, em tempo real
+    // (as entradas no painel já ficam registadas no login; não se regista cada visita)
+    unsubscribeRef.current = AdminPaymentsService.subscribeToPending((payments) => setPendingCount(payments.length));
 
     // Contagem de mensagens pendentes em tempo real
     unsubMsgRef.current = AdminMessagesService.subscribeToMessages((msgs) => {
@@ -92,8 +80,6 @@ export default function AdminDashboard() {
       unsubscribeRef.current?.();
       unsubMsgRef.current?.();
     };
-    // Só ao abrir o painel (como antes)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const adminName = adminUser?.email?.split('@')[0] ?? 'Admin';
