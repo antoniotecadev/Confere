@@ -3,6 +3,8 @@ name = "confere-push"
 main = "src/index.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+# Sem endereços extra por versão (só o principal)
+preview_urls = false
 
 [vars]
 # Chave pública VAPID: a mesma de constants/push.ts na app (a privada é um segredo, nunca aqui)
@@ -15,7 +17,7 @@ REMINDER_BATCH = "40"
 [[d1_databases]]
 binding = "DB"
 database_name = "confere-push"
-database_id = "__D1_DATABASE_ID__"
+database_id = "36860601-8e95-4182-8f51-be8fa75938a0"
 
 # Lembretes: a cada minuto das 10:00 às 10:59 de Angola (09:xx UTC), um lote de cada vez
 [triggers]
