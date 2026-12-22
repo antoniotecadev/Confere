@@ -19,10 +19,26 @@ export type LabelCrop = {
 
 export type ReaderProgress = { loaded: number; total: number };
 
+/**
+ * O motor de leitura (onnxruntime-web) só existe com WebAssembly SIMD: Safari 16.4+, Chrome 91+.
+ * Sem isto (ex.: iPad com iPadOS 16.2) o botão da câmara nem aparece, em vez de falhar depois.
+ */
+function hasWasmSimd(): boolean {
+  try {
+    // Módulo mínimo com uma instrução SIMD (i8x16.splat + i8x16.popcnt), como no wasm-feature-detect
+    return WebAssembly.validate(
+      new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11])
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const LABEL_OCR_AVAILABLE =
   typeof window !== 'undefined' &&
   typeof Worker === 'function' &&
   typeof WebAssembly === 'object' &&
+  hasWasmSimd() &&
   typeof OffscreenCanvas === 'function' &&
   typeof createImageBitmap === 'function' &&
   typeof caches === 'object' &&
