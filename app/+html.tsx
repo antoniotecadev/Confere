@@ -47,6 +47,29 @@ setTimeout(function () {
 }, 12000);
 `;
 
+// Funções recentes que a navegação e as animações usam e que faltam no Safari antes do iOS 16
+// (iPads mais antigos). Carregam antes da app; nos browsers recentes não fazem nada.
+const legacyPolyfills = `
+(function () {
+  var A = Array.prototype;
+  function def(obj, name, fn) {
+    if (!obj[name]) Object.defineProperty(obj, name, { value: fn, writable: true, configurable: true });
+  }
+  def(A, 'at', function (i) { i = Math.trunc(i) || 0; if (i < 0) i += this.length; return this[i]; });
+  def(A, 'findLast', function (fn, self) { for (var i = this.length - 1; i >= 0; i--) if (fn.call(self, this[i], i, this)) return this[i]; });
+  def(A, 'findLastIndex', function (fn, self) { for (var i = this.length - 1; i >= 0; i--) if (fn.call(self, this[i], i, this)) return i; return -1; });
+  def(A, 'toReversed', function () { return A.slice.call(this).reverse(); });
+  def(A, 'toSorted', function (cmp) { return A.slice.call(this).sort(cmp); });
+  def(A, 'toSpliced', function () { var c = A.slice.call(this); A.splice.apply(c, arguments); return c; });
+  def(String.prototype, 'at', function (i) { i = Math.trunc(i) || 0; if (i < 0) i += this.length; return this.charAt(i) || undefined; });
+  def(Object, 'hasOwn', function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); });
+  if (typeof structuredClone !== 'function') {
+    // Só para objectos simples (é o que as animações copiam)
+    window.structuredClone = function (v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); };
+  }
+})();
+`;
+
 // Só em produção: em desenvolvimento a cache do service worker esconderia as alterações
 const registerServiceWorker = `
 if ('serviceWorker' in navigator) {
@@ -98,6 +121,7 @@ export default function Root({ children }: PropsWithChildren) {
         {/* Desactiva o scroll do body para o comportamento ficar igual ao nativo */}
         <ScrollViewStyleReset />
         <style dangerouslySetInnerHTML={{ __html: bootSplashCss }} />
+        <script dangerouslySetInnerHTML={{ __html: legacyPolyfills }} />
 
         {process.env.NODE_ENV === 'production' && (
           <script dangerouslySetInnerHTML={{ __html: registerServiceWorker }} />

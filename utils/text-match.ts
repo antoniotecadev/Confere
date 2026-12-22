@@ -10,7 +10,9 @@ export function normalize(text: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-z0-9.,\s]/g, ' ')
-    .replace(/(?<!\d)[.,]|[.,](?!\d)/g, ' ')
+    // Só fica o ponto/vírgula entre dois algarismos ("2.500", "1,5"). Sem lookbehind (?<!…):
+    // o Safari antes do iOS 16.4 nem consegue ler um ficheiro que o tenha, e a app não abria
+    .replace(/[.,]/g, (mark, i: number, all: string) => (/\d/.test(all[i - 1] ?? '') && /\d/.test(all[i + 1] ?? '') ? mark : ' '))
     .replace(/\s+/g, ' ')
     .trim();
 }
