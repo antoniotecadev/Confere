@@ -1,0 +1,10 @@
+{
+  "name": "confere-push",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --test-scheduled",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute confere-push --remote --file schema.sql"
+  }
+}

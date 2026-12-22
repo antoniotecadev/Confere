@@ -131,3 +131,45 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(staleWhileRevalidate(request));
   }
 });
+
+/* ── Notificações (Web Push) ─────────────────────────────────────────────────
+ * Enviadas pelo Worker em workers/push: lembretes dos dias de compras e avisos do Premium.
+ * A mensagem chega cifrada e o browser decifra-a; aqui só se mostra.
+ */
+self.addEventListener('push', (event) => {
+  let message = {};
+  try {
+    message = event.data ? event.data.json() : {};
+  } catch {
+    message = { body: event.data ? event.data.text() : '' };
+  }
+  const title = message.title || 'Confere';
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body: message.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      lang: 'pt',
+      // Um lembrete novo substitui o anterior, em vez de se acumularem
+      tag: message.tag || 'confere',
+      data: { url: typeof message.url === 'string' && message.url.startsWith('/') ? message.url : '/' },
+    })
+  );
+});
+
+/** Toque na notificação: abre a app no ecrã certo (reaproveita a janela se já estiver aberta). */
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
+      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+      if (open) {
+        await open.focus();
+        if (open.url !== target && 'navigate' in open) await open.navigate(target).catch(() => {});
+        return;
+      }
+      await self.clients.openWindow(target);
+    })
+  );
+});

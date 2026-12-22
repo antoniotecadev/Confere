@@ -15,6 +15,7 @@ import { SPLASH_BACKGROUND } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { initNotifications } from '@/services/NotificationService';
 import { PremiumService } from '@/services/PremiumService';
+import { syncWebPush } from '@/services/WebPush';
 import { hideBootSplash } from '@/utils/boot-splash';
 // Apanhar cedo o convite do browser para instalar a app (o Chrome só o envia uma vez)
 import '@/utils/install-prompt';
@@ -48,6 +49,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     initNotifications();
+    void syncWebPush();
 
     // Calcula o acesso (Premium / teste grátis) ao abrir e sempre que a app volta ao primeiro plano
     void PremiumService.getAccess();

@@ -25,6 +25,8 @@ import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { isOnline } from '@/services/network';
 import { PremiumService, type PremiumStatus } from '@/services/PremiumService';
 import { UserService } from '@/services/UserService';
+import { enableWebPush } from '@/services/WebPush';
+import { useWebPushState } from '@/hooks/use-web-push';
 import { monthName } from '@/utils/date';
 import { NO_INTERNET } from '@/utils/offline-message';
 import { formatKz } from '@/utils/price';
@@ -123,6 +125,7 @@ export default function PremiumScreen() {
   const access = useAccess();
   const [premium, setPremium] = useState<PremiumStatus | null>(null);
   const [userId, setUserId] = useState('');
+  const [pushState] = useWebPushState();
   const [receiptUri, setReceiptUri] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -247,6 +250,13 @@ export default function PremiumScreen() {
     }
   };
 
+  // Versão web: com o pagamento à espera, oferece o aviso de aprovação (a app nativa já o tem)
+  const enableApprovalNotice = async () => {
+    const result = await enableWebPush();
+    if (result.ok) showToast('Vamos avisar-te quando o pagamento for validado.', { tone: 'success' });
+    else if (result.message) showToast(result.message, { tone: 'danger' });
+  };
+
   const header = <AppHeader title="Premium" back backFallback={ROUTES.more as Href} />;
 
   if (!premium) {
@@ -337,6 +347,12 @@ export default function PremiumScreen() {
         <Text style={styles.statusBody}>{status.body}</Text>
         {premium.lastSync > 0 ? (
           <Text style={styles.caption}>Estado actualizado {formatLastSync(premium.lastSync)}</Text>
+        ) : null}
+        {premium.status === 'pending' && pushState === 'off' ? (
+          <Button title="Avisar-me quando for aprovado" variant="secondary" icon="notifications-outline" onPress={enableApprovalNotice} />
+        ) : null}
+        {premium.status === 'pending' && pushState === 'install' ? (
+          <Text style={styles.caption}>Instala o Confere no ecrã principal para receberes o aviso quando for aprovado.</Text>
         ) : null}
         <Button title="Actualizar estado" variant="secondary" icon="refresh" loading={isSyncing} onPress={handleSyncStatus} />
       </Card>

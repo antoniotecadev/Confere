@@ -8,9 +8,11 @@
  * - Subscrição em tempo real apenas para a 1.ª página
  */
 
-import { database } from '@/config/firebaseConfig';
+import { auth, database } from '@/config/firebaseConfig';
 import { AuditLogService } from '@/services/AuditLogService';
 import { sendPushNotification } from '@/services/NotificationService';
+import { notifyUserViaServer } from '@/services/WebPush';
+import { ROUTES } from '@/utils/routes';
 import { PLANS } from '@/constants/plans';
 import { withTimeout } from '@/services/network';
 import {
@@ -30,6 +32,21 @@ import {
 const PAGE_SIZE = 20;
 /** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
 const TIMEOUT_MS = 15_000;
+/**
+ * Avisa o utilizador do resultado do pagamento. Pelo servidor de notificações (workers/push), chega
+ * à versão web e à app nativa; se o servidor não existir ou falhar, vai directo à Expo (só app nativa).
+ * Silencioso: o pagamento já está gravado, um aviso que falhe não é um erro.
+ */
+async function notifyUser(userId: string, title: string, body: string, expoToken?: string): Promise<void> {
+  try {
+    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    if (idToken && (await notifyUserViaServer(idToken, { userId, title, body, url: ROUTES.premium, expoToken }))) return;
+    if (expoToken) await sendPushNotification(expoToken, title, body, { screen: 'Premium' });
+  } catch (error) {
+    console.warn('[AdminPayments] Aviso ao utilizador falhou:', error);
+  }
+}
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** { a: 1 } com prefixo "x/y" → { "x/y/a": 1 }, para gravar vários sítios de uma só vez. */
@@ -295,16 +312,13 @@ class AdminPaymentsServiceClass {
       });
 
       // Notificar o utilizador (token do perfil, ou o que veio com o pagamento)
-      const pushToken: string | undefined = user?.pushToken ?? current.pushToken;
-      if (pushToken) {
-        const duration = this.formatDuration(durationDays);
-        await sendPushNotification(
-          pushToken,
-          'Premium activado',
-          `O teu pagamento de ${amount.toLocaleString('pt-AO')} Kz foi aprovado. O teu plano de ${duration} está activo até ${expiryLabel}.`,
-          { screen: 'Premium' }
-        );
-      }
+      const duration = this.formatDuration(durationDays);
+      await notifyUser(
+        userId,
+        'Premium activado',
+        `O teu pagamento de ${amount.toLocaleString('pt-AO')} Kz foi aprovado. O teu plano de ${duration} está activo até ${expiryLabel}.`,
+        user?.pushToken ?? current.pushToken
+      );
 
       return { success: true };
     } catch (err) {
@@ -358,15 +372,12 @@ class AdminPaymentsServiceClass {
         details: { paymentId, amount, durationDays, reason },
       });
 
-      const pushToken: string | undefined = userSnap.val()?.pushToken ?? current.pushToken;
-      if (pushToken) {
-        await sendPushNotification(
-          pushToken,
-          'Pagamento recusado',
-          `O teu comprovativo não foi aceite. Motivo: ${reason}. Envia um novo comprovativo válido para activar o Premium.`,
-          { screen: 'Premium' }
-        );
-      }
+      await notifyUser(
+        userId,
+        'Pagamento recusado',
+        `O teu comprovativo não foi aceite. Motivo: ${reason}. Envia um novo comprovativo válido para activar o Premium.`,
+        userSnap.val()?.pushToken ?? current.pushToken
+      );
 
       return { success: true };
     } catch (err) {

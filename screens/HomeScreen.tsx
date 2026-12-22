@@ -5,6 +5,7 @@ import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'rea
 
 import { AccessBanner } from '@/components/AccessBanner';
 import { InstallAppCard } from '@/components/InstallApp';
+import { NotificationsCard } from '@/components/NotificationsCard';
 import {
   AppHeader,
   Badge,
@@ -113,6 +114,7 @@ export default function HomeScreen() {
   const header = (
     <View style={styles.headerContent}>
       <InstallAppCard />
+      <NotificationsCard />
       <AccessBanner />
       {budget ? <BudgetCard stats={budget} /> : null}
       {hasCarts ? (

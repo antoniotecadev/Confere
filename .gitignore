@@ -44,3 +44,8 @@ app-example
 # generated native folders
 /ios
 /android
+
+# Worker de notificações (segredos locais e ficheiros do wrangler)
+workers/push/.dev.vars
+workers/push/.wrangler/
+workers/push/node_modules/

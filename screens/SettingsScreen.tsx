@@ -1,17 +1,27 @@
 import Constants from 'expo-constants';
 import { router, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Platform } from 'react-native';
+import { ActivityIndicator, Alert, Linking, Platform, Switch, View } from 'react-native';
 
+import { InstallAppSheet } from '@/components/InstallApp';
 import { AppHeader, Card, ListItem, Screen, SectionHeader, SkeletonList } from '@/components/ui';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme } from '@/hooks/use-theme';
+import { useWebPushState } from '@/hooks/use-web-push';
 import { BackupService } from '@/services/BackupService';
+import { disableWebPush, enableWebPush, type WebPushState } from '@/services/WebPush';
 import { ROUTES } from '@/utils/routes';
 import { showToast } from '@/utils/toast';
 
 type StorageStats = Awaited<ReturnType<typeof BackupService.getStorageStats>>;
-type Busy = 'backup' | 'restore' | 'clear' | null;
+type Busy = 'backup' | 'restore' | 'clear' | 'push' | null;
+
+const PUSH_SUBTITLE: Record<Exclude<WebPushState, 'unavailable'>, string> = {
+  on: 'Lembretes dos dias de compras e avisos do Premium',
+  off: 'Desligadas. Liga para receberes lembretes e avisos do Premium',
+  denied: 'Bloqueadas neste browser. Autoriza-as nas definições do site',
+  install: 'Instala o Confere no ecrã principal para as receberes',
+};
 
 const SUPPORT_EMAIL = 'antonioteca@hotmail.com';
 // Devolvido pelo BackupService quando a pessoa fecha o seletor de ficheiros: não é um erro a mostrar
@@ -30,6 +40,8 @@ export default function SettingsScreen() {
   const access = useAccess();
   const [stats, setStats] = useState<StorageStats | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
+  const [pushState] = useWebPushState();
+  const [installOpen, setInstallOpen] = useState(false);
 
   useEffect(() => {
     BackupService.getStorageStats().then(setStats);
@@ -129,6 +141,32 @@ export default function SettingsScreen() {
     );
   };
 
+  const handleNotifications = async () => {
+    if (busy || !pushState) return;
+    if (pushState === 'install') {
+      setInstallOpen(true);
+      return;
+    }
+    if (pushState === 'denied') {
+      showToast('Para as receberes, autoriza as notificações deste site nas definições do browser.');
+      return;
+    }
+    setBusy('push');
+    try {
+      if (pushState === 'on') {
+        await disableWebPush();
+        showToast('Notificações desligadas');
+      } else {
+        // Primeiro passo: o pedido de autorização (tem de vir logo do toque)
+        const result = await enableWebPush();
+        if (result.ok) showToast('Notificações ligadas', { tone: 'success' });
+        else if (result.message) showToast(result.message, { tone: 'danger' });
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const premiumSubtitle =
     access?.state === 'premium'
       ? 'Activo'
@@ -183,6 +221,38 @@ export default function SettingsScreen() {
           onPress={handleRestoreBackup}
         />
       </Card>
+
+      {pushState && pushState !== 'unavailable' ? (
+        <>
+          <SectionHeader title="Notificações" />
+          <Card padding="none">
+            <ListItem
+              icon="notifications-outline"
+              title="Receber notificações"
+              subtitle={PUSH_SUBTITLE[pushState]}
+              onPress={handleNotifications}
+              chevron={pushState === 'install'}
+              trailing={
+                busy === 'push' ? (
+                  spinner('push')
+                ) : pushState === 'install' ? undefined : (
+                  // Só visual: o toque é tratado pela linha inteira
+                  <View pointerEvents="none" importantForAccessibility="no-hide-descendants">
+                    <Switch
+                      value={pushState === 'on'}
+                      trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
+                      thumbColor="#FFFFFF"
+                      // Na web o círculo ligado usa esta cor (o thumbColor só vale desligado)
+                      {...(Platform.OS === 'web' ? { activeThumbColor: '#FFFFFF' } : null)}
+                    />
+                  </View>
+                )
+              }
+            />
+          </Card>
+          <InstallAppSheet visible={installOpen} onClose={() => setInstallOpen(false)} />
+        </>
+      ) : null}
 
       <SectionHeader title="Conta" />
       <Card padding="none">
