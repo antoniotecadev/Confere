@@ -7,6 +7,7 @@ import { AppState, Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
+import { InstallGate } from '@/components/InstallGate';
 import { PaywallHost } from '@/components/PaywallHost';
 import { ToastHost } from '@/components/ui/ToastHost';
 import { WebAlertHost } from '@/components/web-alert-host';
@@ -19,6 +20,7 @@ import { syncWebPush } from '@/services/WebPush';
 import { hideBootSplash } from '@/utils/boot-splash';
 // Apanhar cedo o convite do browser para instalar a app (o Chrome só o envia uma vez)
 import '@/utils/install-prompt';
+import { getInstallGateVisible, loadInstallGate, subscribeInstallGate } from '@/utils/install-gate';
 import { getOnboardingSeen, loadOnboardingSeen, subscribeOnboarding } from '@/utils/onboarding';
 import { installWebAlert } from '@/utils/web-alert';
 
@@ -34,10 +36,13 @@ export default function RootLayout() {
   const theme = useTheme();
   // null enquanto lê do armazenamento (na renderização estática da web também é null)
   const onboardingSeen = useSyncExternalStore(subscribeOnboarding, getOnboardingSeen, () => null);
-  const ready = onboardingSeen !== null;
+  // Web: o primeiro ecrã "Instala o Confere" (null enquanto lê a escolha guardada)
+  const installGate = useSyncExternalStore(subscribeInstallGate, getInstallGateVisible, () => false);
+  const ready = onboardingSeen !== null && installGate !== null;
 
   useEffect(() => {
     void loadOnboardingSeen();
+    loadInstallGate();
   }, []);
 
   useEffect(() => {
@@ -102,6 +107,7 @@ export default function RootLayout() {
               <Stack.Screen name="carrinho/[id]/conferir" />
             </Stack.Protected>
           </Stack>
+          <InstallGate />
           <StatusBar style={theme.scheme === 'dark' ? 'light' : 'dark'} />
           <PaywallHost />
           <ToastHost />

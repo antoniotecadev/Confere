@@ -19,7 +19,7 @@ type IconName = keyof typeof Ionicons.glyphMap;
 
 const DISMISS_KEY = '@confere:installCardDismissedAt';
 /** "Agora não" esconde o cartão do Início durante este tempo (continua em "Mais"). */
-const DISMISS_MS = 14 * 24 * 60 * 60 * 1000;
+const DISMISS_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Se a versão web pode ser instalada aqui, e como. */
 export function useInstallState(): InstallState {
@@ -75,12 +75,37 @@ function stepsForThisPhone(): { where: string; steps: Step[]; note?: string } {
   };
 }
 
+/** Os passos para pôr o Confere no ecrã principal, para o telemóvel/browser de quem está a ler. */
+export function InstallSteps({ lead, showNote = true }: { lead?: string; showNote?: boolean }) {
+  const styles = useThemedStyles(makeStyles);
+  const theme = useTheme();
+  const guide = stepsForThisPhone();
+  return (
+    <View style={styles.guide}>
+      {lead ? <Text style={styles.lead}>{lead}</Text> : null}
+      <Text style={styles.where}>{guide.where}</Text>
+      {guide.steps.map((step, index) => (
+        <View key={step.text} style={styles.step}>
+          <View style={styles.stepNumber}>
+            <Text style={styles.stepNumberText}>{index + 1}</Text>
+          </View>
+          <Ionicons name={step.icon} size={22} color={theme.colors.primary} />
+          <Text style={styles.stepText}>{step.text}</Text>
+        </View>
+      ))}
+      {showNote && guide.note ? (
+        <View style={styles.note}>
+          <Ionicons name="information-circle-outline" size={20} color={theme.colors.textMuted} />
+          <Text style={styles.noteText}>{guide.note}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 /** Folha com os passos para o telemóvel/browser de quem está a ler (e o botão directo, se houver). */
 export function InstallAppSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const state = useInstallState();
-  const styles = useThemedStyles(makeStyles);
-  const theme = useTheme();
-  const guide = visible ? stepsForThisPhone() : null;
 
   const install = async () => {
     const accepted = await promptInstall();
@@ -102,29 +127,7 @@ export function InstallAppSheet({ visible, onClose }: { visible: boolean; onClos
         )
       }
     >
-      {guide ? (
-        <View style={styles.guide}>
-          {state === 'prompt' ? (
-            <Text style={styles.lead}>Toca em «Instalar agora». Também podes fazer assim:</Text>
-          ) : null}
-          <Text style={styles.where}>{guide.where}</Text>
-          {guide.steps.map((step, index) => (
-            <View key={step.text} style={styles.step}>
-              <View style={styles.stepNumber}>
-                <Text style={styles.stepNumberText}>{index + 1}</Text>
-              </View>
-              <Ionicons name={step.icon} size={22} color={theme.colors.primary} />
-              <Text style={styles.stepText}>{step.text}</Text>
-            </View>
-          ))}
-          {guide.note ? (
-            <View style={styles.note}>
-              <Ionicons name="information-circle-outline" size={20} color={theme.colors.textMuted} />
-              <Text style={styles.noteText}>{guide.note}</Text>
-            </View>
-          ) : null}
-        </View>
-      ) : null}
+      {visible ? <InstallSteps lead={state === 'prompt' ? 'Toca em «Instalar agora». Também podes fazer assim:' : undefined} /> : null}
     </Sheet>
   );
 }
