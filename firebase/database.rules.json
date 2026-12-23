@@ -8,8 +8,10 @@
     // (Adicionar à mão na consola: Realtime Database → Dados → admins → <UID> : true.
     //  O UID está em Authentication → Utilizadores.)
     //
-    // ATENÇÃO: os preços dos planos aparecem em payments e payments_index. Se mudares um preço
-    // em constants/plans.ts, muda-o também aqui, senão os pagamentos novos são recusados.
+    // ATENÇÃO: o preço de 1 compra (100 Kz), o mínimo (10), o máximo (500) e as compras grátis (3)
+    // aparecem aqui. Se mudares constants/credits.ts, muda-os também aqui, senão os pedidos novos
+    // são recusados. Os planos antigos por período (constants/plans.ts) continuam aceites, para
+    // as versões antigas da app.
     // ════════════════════════════════════════════════════════════
 
     // admins/{uid}: cada admin só consegue ler a sua própria entrada. Ninguém escreve pela app.
@@ -20,14 +22,22 @@
       }
     },
 
-    // users/{userId}: o estado Premium.
+    // users/{userId}: o saldo de compras (remaining) e o antigo plano por período.
     //   - Leitura: qualquer app (o ID do dispositivo é impossível de adivinhar).
-    //   - Escrita: só admins. A app só pode criar trialStartedAt (uma vez).
+    //   - Escrita: só admins. A app só pode:
+    //       · criar o saldo uma vez, com as 3 compras grátis;
+    //       · baixar o saldo de 1 em 1 (ao gastar uma compra), nunca abaixo de 0;
+    //       · criar trialStartedAt (versões antigas, uma vez).
     "users": {
       "$userId": {
         ".read": true,
         ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
-        ".validate": "newData.hasChildren(['isPremium', 'status']) || newData.hasChildren(['status', 'updatedAt']) || newData.hasChildren(['trialStartedAt'])",
+        ".validate": "newData.hasChildren(['isPremium', 'status']) || newData.hasChildren(['status', 'updatedAt']) || newData.hasChildren(['trialStartedAt']) || newData.hasChildren(['remaining'])",
+        "remaining": {
+          ".read": true,
+          ".write": "(!data.exists() && newData.val() === 3) || (data.exists() && newData.exists() && newData.val() === data.val() - 1)",
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() % 1 === 0"
+        },
         "trialStartedAt": {
           ".read": true,
           ".write": "!data.exists() && newData.isNumber() && newData.val() <= now"
@@ -35,9 +45,28 @@
       }
     },
 
+    // usage/{userId}/{cartId}: cada compra gasta (1 carrinho). A app só cria; ninguém muda
+    // nem apaga, a não ser os admins.
+    "usage": {
+      "$userId": {
+        ".read": true,
+        "$cartId": {
+          ".write": "(!data.exists() && newData.exists()) || (auth != null && root.child('admins').child(auth.uid).val() === true)",
+          ".validate": "newData.hasChildren(['at', 'store']) && $cartId.length <= 64",
+          "at": { ".validate": "newData.isNumber() && newData.val() <= now" },
+          "clientAt": { ".validate": "newData.isNumber()" },
+          "store": { ".validate": "newData.isString() && newData.val().length <= 60" },
+          "unlimited": { ".validate": "newData.isBoolean()" },
+          "unpaid": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        }
+      }
+    },
+
     // payments/{userId}/{paymentId}
     //   - A lista completa: só admins. Os pagamentos de um utilizador: a app dele.
-    //   - Criar: a app, só como 'pending' e com o preço certo de um plano.
+    //   - Criar: a app, só como 'pending' e com o preço certo: compras (10 a 500) × 100 Kz,
+    //     ou um dos planos antigos por período.
     //   - Aprovar/recusar: só admins, e só enquanto estiver 'pending' (não se aprova duas vezes).
     "payments": {
       ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
@@ -45,7 +74,7 @@
         ".read": true,
         "$paymentId": {
           ".write": "(!data.exists() && newData.child('status').val() === 'pending') || (auth != null && root.child('admins').child(auth.uid).val() === true && data.child('status').val() === 'pending' && newData.exists())",
-          ".validate": "newData.hasChildren(['amount', 'durationDays', 'status', 'createdAt']) && (data.exists() || (newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))"
+          ".validate": "newData.hasChildren(['amount', 'status', 'createdAt']) && (data.exists() || (!newData.child('durationDays').exists() && newData.child('compras').isNumber() && newData.child('compras').val() % 1 === 0 && newData.child('compras').val() >= 10 && newData.child('compras').val() <= 500 && newData.child('amount').val() === newData.child('compras').val() * 100) || (newData.hasChildren(['durationDays']) && ((newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))))"
         }
       }
     },
@@ -56,7 +85,7 @@
       ".indexOn": ["createdAt", "status"],
       "$paymentId": {
         ".write": "(!data.exists() && newData.child('status').val() === 'pending') || (auth != null && root.child('admins').child(auth.uid).val() === true && data.child('status').val() === 'pending' && newData.exists())",
-        ".validate": "newData.hasChildren(['userId', 'amount', 'durationDays', 'status', 'createdAt']) && (data.exists() || (newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))"
+        ".validate": "newData.hasChildren(['userId', 'amount', 'status', 'createdAt']) && (data.exists() || (!newData.child('durationDays').exists() && newData.child('compras').isNumber() && newData.child('compras').val() % 1 === 0 && newData.child('compras').val() >= 10 && newData.child('compras').val() <= 500 && newData.child('amount').val() === newData.child('compras').val() * 100) || (newData.hasChildren(['durationDays']) && ((newData.child('durationDays').val() === 30 && newData.child('amount').val() === 750) || (newData.child('durationDays').val() === 90 && newData.child('amount').val() === 2000) || (newData.child('durationDays').val() === 180 && newData.child('amount').val() === 3750) || (newData.child('durationDays').val() === 365 && newData.child('amount').val() === 6000))))"
       }
     },
 

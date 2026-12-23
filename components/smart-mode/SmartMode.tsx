@@ -9,11 +9,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAudioFeedback } from '@/context/AudioFeedbackProvider';
 import { newItemId, totalOf, type useCartActions } from '@/hooks/use-cart-actions';
 import { isOnlineNow, useOnline } from '@/hooks/use-online';
+import { PremiumService } from '@/services/PremiumService';
 import { usePushToTalk, type TalkMode, type TalkResult } from '@/hooks/use-push-to-talk';
 import { isChromeIOS, isIOSWeb, isStandalone, openInChrome } from '@/utils/browser';
 import type { CartItem } from '@/utils/carts-storage';
 import { NO_INTERNET } from '@/utils/offline-message';
 import { formatKz } from '@/utils/price';
+import { chargeNotice } from '@/utils/purchase';
 import { DEFAULT_SMART_PREFS, loadSmartPrefs, saveSmartPrefs, type SmartModePrefs } from '@/utils/smart-mode-prefs';
 import { findBestMatch } from '@/utils/text-match';
 import { interpret, onlyNumber, type Command } from '@/utils/voice-commands';
@@ -219,9 +221,18 @@ export function SmartMode({ ref, actions, budget, onCheck }: SmartModeProps) {
     }
 
     const item: CartItem = { id: newItemId(), name, price: price ?? 0, quantity };
-    await actions.persist([...list, item]);
+    const saved = await actions.persist([...list, item]);
+    if (saved === 'blocked') {
+      // Sem compras disponíveis: fecha, e a folha "Carregar compras" fica à vista
+      undoStack.current.pop();
+      void close(false);
+      return;
+    }
     const label = quantity > 1 ? `${quantity} × ${name}` : name;
-    afterChange(item, price ? `${label} — ${formatKz(price)}${quantity > 1 ? ' cada' : ''}` : `${label} — sem preço`);
+    const text = price ? `${label} — ${formatKz(price)}${quantity > 1 ? ' cada' : ''}` : `${label} — sem preço`;
+    // 1.º produto: a compra começou (o aviso do saldo fica na legenda, por baixo do modo inteligente não se vê)
+    const access = PremiumService.peekAccess();
+    afterChange(item, saved === 'charged' && access?.mode === 'credits' ? `${text}. ${chargeNotice(access.remaining)}` : text);
   };
 
   /** Produto só com nome: entra sem preço (a pessoa pode dizer o preço depois). */

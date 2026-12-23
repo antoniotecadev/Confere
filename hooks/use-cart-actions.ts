@@ -4,10 +4,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import { CartsStorage, type Cart, type CartItem } from '@/utils/carts-storage';
+import { chargeOnFirstProduct } from '@/utils/purchase';
 import { showToast } from '@/utils/toast';
 
 /** Tempo para "Desfazer" antes de apagar de vez a foto de um produto removido. */
 export const UNDO_MS = 6000;
+
+/** `charged`: gastou-se agora 1 compra (o aviso já foi mostrado); `blocked`: sem saldo, não guardou. */
+export type PersistResult = 'ok' | 'charged' | 'blocked';
 
 export const totalOf = (items: CartItem[]) => items.reduce((sum, item) => sum + item.price * item.quantity, 0);
 
@@ -59,11 +63,20 @@ export function useCartActions(cartId: string) {
 
   const getItems = useCallback(() => cartRef.current?.items ?? [], []);
 
+  /**
+   * Guarda a lista. Ao pôr o 1.º produto num carrinho novo gasta 1 compra (e mostra o aviso):
+   * devolve `charged`. Sem saldo não guarda e devolve `blocked` (a folha "Carregar" já aparece).
+   */
   const persist = useCallback(
-    async (nextItems: CartItem[]) => {
+    async (nextItems: CartItem[]): Promise<PersistResult> => {
       const current = cartRef.current;
-      if (!current) return;
-      const next: Cart = { ...current, items: nextItems, total: totalOf(nextItems) };
+      if (!current) return 'blocked';
+      const charge = await chargeOnFirstProduct(current, { ...current, items: nextItems, total: totalOf(nextItems) });
+      if (charge.status === 'blocked') return 'blocked';
+      // Outra acção pode ter guardado entretanto: parte da versão mais recente
+      const latest = cartRef.current ?? current;
+      const next: Cart = { ...latest, items: nextItems, total: totalOf(nextItems) };
+      if (charge.status === 'charged') next.chargedAt = charge.cart.chargedAt;
       setCart(next);
       try {
         await CartsStorage.updateCart(next);
@@ -71,6 +84,7 @@ export function useCartActions(cartId: string) {
         console.error('Erro ao guardar carrinho:', error);
         showToast('Não foi possível guardar a alteração.', { tone: 'danger' });
       }
+      return charge.status;
     },
     [setCart],
   );

@@ -3,9 +3,11 @@
  *
  * - Lista em tempo real via Firebase (1.ª página) + "Carregar mais"
  * - Filtros: Pendentes / Todos / Aprovados / Rejeitados
- * - Aprovar (com confirmação) → activa o Premium
- * - Rejeitar com motivo obrigatório
- * - Comprovativo em ecrã completo
+ * - Carregamentos: Aprovar (as compras pedidas), Aprovar com ajuste (outro número, a partir do
+ *   valor recebido, com nota) ou Recusar com motivo; o utilizador é avisado
+ * - Pagamentos antigos por período: Aprovar (com confirmação) activa o plano
+ * - Foto do comprovativo (vem do servidor das notificações) em ecrã completo
+ * - Aviso neste browser de cada pagamento novo
  */
 
 import {
@@ -17,8 +19,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
+  Platform,
   Keyboard,
   Modal,
   Pressable,
@@ -42,9 +46,13 @@ import {
   SkeletonList,
   TextField,
 } from '@/components/ui';
+import { auth } from '@/config/firebaseConfig';
+import { PRICE_PER_PURCHASE, priceOf, purchasesLabel } from '@/constants/credits';
 import type { Theme } from '@/constants/theme';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
-import { formatKz } from '@/utils/price';
+import { fetchReceiptImage } from '@/services/ReceiptService';
+import { disableAdminAlerts, enableAdminAlerts, getAdminAlertsState } from '@/services/WebPush';
+import { formatKz, parsePrice } from '@/utils/price';
 import { showToast } from '@/utils/toast';
 import { ADMIN_MAX_WIDTH, copyWithToast, useAdmin } from './_layout';
 
@@ -90,6 +98,38 @@ export default function AdminPaymentsScreen() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectError, setRejectError] = useState<string | null>(null);
   const [isProcessingId, setIsProcessingId] = useState<string | null>(null); // pagamento a aprovar/rejeitar
+
+  // Folha de aprovação dos carregamentos (exacta ou com ajuste)
+  const [approveTarget, setApproveTarget] = useState<AdminPayment | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
+  const [receivedText, setReceivedText] = useState('');
+  const [creditText, setCreditText] = useState('');
+  const [adjustNote, setAdjustNote] = useState('');
+
+  // Aviso de pagamentos novos neste browser
+  const [alerts, setAlerts] = useState<'unavailable' | 'denied' | 'off' | 'on'>('unavailable');
+  const [alertsBusy, setAlertsBusy] = useState(false);
+  useEffect(() => {
+    void getAdminAlertsState().then(setAlerts);
+  }, []);
+  const getIdToken = () => auth.currentUser?.getIdToken() ?? Promise.resolve(null);
+  const toggleAlerts = async () => {
+    setAlertsBusy(true);
+    try {
+      if (alerts === 'on') {
+        await disableAdminAlerts(getIdToken);
+        showToast('Avisos de pagamentos desligados neste browser.');
+      } else {
+        const result = await enableAdminAlerts(getIdToken);
+        showToast(result.ok ? 'Vais receber um aviso a cada pagamento novo.' : (result.message ?? 'Não foi possível ligar.'), {
+          tone: result.ok ? 'success' : 'danger',
+        });
+      }
+      setAlerts(await getAdminAlertsState());
+    } finally {
+      setAlertsBusy(false);
+    }
+  };
 
   // Subscrição Firebase (cleanup)
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -186,23 +226,63 @@ export default function AdminPaymentsScreen() {
   const rejectedCount = allPayments.filter((p) => p.status === 'rejected').length;
 
   // ── Aprovar ─────────────────────────────────────────────────────────────────
-  const processApprove = async (payment: AdminPayment) => {
+  const processApprove = async (
+    payment: AdminPayment,
+    adjust?: { compras: number; amountReceived: number; note?: string }
+  ) => {
     setIsProcessingId(payment.id);
     const result = await AdminPaymentsService.approvePayment(
       payment,
       adminUser?.email ?? 'unknown',
-      adminUser?.uid ?? 'unknown'
+      adminUser?.uid ?? 'unknown',
+      adjust
     );
     setIsProcessingId(null);
 
     if (result.success) {
-      showToast('Pagamento aprovado. Premium activado.', { tone: 'success' });
+      setApproveTarget(null);
+      const credited = adjust?.compras ?? payment.compras;
+      showToast(
+        credited ? `Carregadas ${purchasesLabel(credited)}. O utilizador foi avisado.` : 'Pagamento aprovado. Plano activado.',
+        { tone: 'success' }
+      );
     } else {
       showToast(result.message ?? 'Não foi possível aprovar.', { tone: 'danger' });
     }
   };
 
+  const openApproveSheet = (payment: AdminPayment) => {
+    setApproveTarget(payment);
+    setAdjusting(false);
+    setReceivedText(String(payment.amount));
+    setCreditText(String(payment.compras ?? ''));
+    setAdjustNote('');
+  };
+
+  // Com ajuste: o número de compras segue o valor recebido (pode ser mudado à mão)
+  const receivedValue = parsePrice(receivedText);
+  const creditValue = Math.floor(Number(creditText.replace(/\D/g, '')));
+  const adjustError = !adjusting
+    ? null
+    : !(receivedValue > 0)
+      ? 'Escreve o valor que recebeste.'
+      : !(creditValue >= 1)
+        ? 'Carrega pelo menos 1 compra.'
+        : null;
+  const confirmAdjusted = () => {
+    if (!approveTarget || adjustError) return;
+    void processApprove(approveTarget, {
+      compras: creditValue,
+      amountReceived: receivedValue,
+      note: adjustNote.trim() || undefined,
+    });
+  };
+
   const handleApprove = (payment: AdminPayment) => {
+    if (payment.compras !== null) {
+      openApproveSheet(payment);
+      return;
+    }
     const duration = AdminPaymentsService.formatDuration(payment.durationDays);
     // Os pagamentos novos já são validados pelas regras; os antigos podem ter preços antigos
     const warning = AdminPaymentsService.matchingPlan(payment)
@@ -210,7 +290,7 @@ export default function AdminPaymentsScreen() {
       : '\n\nAtenção: este valor não corresponde a nenhum plano actual. Aprova só se o comprovativo confirmar este valor.';
     Alert.alert(
       'Aprovar pagamento?',
-      `Utilizador: ...${payment.userId.slice(-8)}\nPlano: ${duration}\nValor: ${formatKz(payment.amount)}\n\nConfirma que o comprovativo no WhatsApp tem este ID e este valor. O Premium fica activo já.${warning}`,
+      `Utilizador: ...${payment.userId.slice(-8)}\nPlano antigo: ${duration}\nValor: ${formatKz(payment.amount)}\n\nConfirma que o comprovativo tem este ID e este valor. O plano fica activo já.${warning}`,
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Aprovar', style: 'default', onPress: () => processApprove(payment) },
@@ -278,11 +358,23 @@ export default function AdminPaymentsScreen() {
 
         <View style={styles.body}>
           <View style={styles.planRow}>
-            <Badge label={AdminPaymentsService.formatDuration(item.durationDays)} tone="primary" />
+            <Badge
+              label={item.compras !== null ? purchasesLabel(item.compras) : `Plano ${AdminPaymentsService.formatDuration(item.durationDays)}`}
+              tone="primary"
+            />
             <Money value={item.amount} size="subtitle" />
           </View>
+          {item.status === 'approved' && item.creditedCompras !== undefined && item.creditedCompras !== item.compras ? (
+            <Text style={styles.muted}>
+              Ajustado: carregadas {purchasesLabel(item.creditedCompras)}
+              {item.amountReceived !== undefined ? ` (recebido ${formatKz(item.amountReceived)})` : ''}
+              {item.adjustNote ? ` · ${item.adjustNote}` : ''}
+            </Text>
+          ) : null}
 
-          {item.receiptUri ? (
+          {item.compras !== null ? (
+            <ServerReceipt paymentId={item.id} auto={isPending} onOpen={setReceiptModal} styles={styles} />
+          ) : item.receiptUri ? (
             <Pressable
               onPress={() => setReceiptModal(item.receiptUri)}
               style={styles.receiptWrapper}
@@ -397,6 +489,25 @@ export default function AdminPaymentsScreen() {
           />
         }
         ListHeaderComponent={
+          <View style={styles.headerStack}>
+          {Platform.OS === 'web' && alerts !== 'unavailable' ? (
+            <Card padding="none">
+              <ListItem
+                icon={alerts === 'on' ? 'notifications' : 'notifications-outline'}
+                title={alerts === 'on' ? 'Avisos de pagamentos ligados' : 'Avisar-me de cada pagamento novo'}
+                subtitle={
+                  alerts === 'denied'
+                    ? 'As notificações estão bloqueadas neste browser.'
+                    : alerts === 'on'
+                      ? 'Neste browser. Toca para desligar.'
+                      : 'Recebes uma notificação neste browser sempre que alguém enviar um pedido.'
+                }
+                trailing={alertsBusy ? <ActivityIndicator color={t.colors.primary} /> : undefined}
+                chevron={false}
+                onPress={alerts === 'denied' || alertsBusy ? undefined : toggleAlerts}
+              />
+            </Card>
+          ) : null}
           <Card style={styles.summary}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryNum}>
@@ -418,6 +529,7 @@ export default function AdminPaymentsScreen() {
               <Text style={styles.summaryLabel}>Rejeitados</Text>
             </View>
           </Card>
+          </View>
         }
         ListFooterComponent={
           hasMore ? (
@@ -465,6 +577,103 @@ export default function AdminPaymentsScreen() {
         </Screen>
       </Modal>
 
+      {/* Aprovar um carregamento (exacto ou com ajuste) */}
+      <Sheet
+        visible={!!approveTarget}
+        onClose={() => setApproveTarget(null)}
+        title={adjusting ? 'Aprovar com ajuste' : 'Aprovar carregamento'}
+        subtitle={
+          approveTarget
+            ? `Pedido: ${purchasesLabel(approveTarget.compras ?? 0)} (${formatKz(approveTarget.amount)}) · ...${approveTarget.userId.slice(-8)}`
+            : undefined
+        }
+        footer={
+          approveTarget ? (
+            adjusting ? (
+              <>
+                <Button
+                  title={adjustError ? 'Aprovar com ajuste' : `Carregar ${purchasesLabel(creditValue)}`}
+                  icon="checkmark-outline"
+                  onPress={confirmAdjusted}
+                  disabled={!!adjustError}
+                  loading={isProcessingId === approveTarget.id}
+                />
+                <Button title="Voltar" variant="ghost" onPress={() => setAdjusting(false)} />
+              </>
+            ) : (
+              <>
+                <Button
+                  title={`Aprovar ${purchasesLabel(approveTarget.compras ?? 0)}`}
+                  icon="checkmark-outline"
+                  onPress={() => void processApprove(approveTarget)}
+                  loading={isProcessingId === approveTarget.id}
+                />
+                <Button title="Aprovar com ajuste" icon="create-outline" variant="secondary" onPress={() => setAdjusting(true)} />
+                <Button
+                  title="Recusar"
+                  icon="close-outline"
+                  variant="dangerGhost"
+                  onPress={() => {
+                    const target = approveTarget;
+                    setApproveTarget(null);
+                    openRejectSheet(target);
+                  }}
+                />
+              </>
+            )
+          ) : null
+        }
+      >
+        {approveTarget && !adjusting ? (
+          <Text style={styles.muted}>
+            Confirma na foto do comprovativo que recebeste {formatKz(approveTarget.amount)}. As compras entram já no saldo do
+            utilizador e ele recebe um aviso.
+          </Text>
+        ) : null}
+        {approveTarget && adjusting ? (
+          <View style={styles.sheetBody}>
+            <TextField
+              label="Valor recebido"
+              variant="money"
+              value={receivedText}
+              onChangeText={(value) => {
+                setReceivedText(value);
+                const compras = AdminPaymentsService.comprasFor(parsePrice(value));
+                setCreditText(compras > 0 ? String(compras) : '');
+              }}
+              helper={`${formatKz(PRICE_PER_PURCHASE)} por compra.`}
+              autoFocus
+            />
+            <TextField
+              label="Compras a carregar"
+              keyboardType="number-pad"
+              inputMode="numeric"
+              value={creditText}
+              onChangeText={(value) => setCreditText(value.replace(/\D/g, '').slice(0, 4))}
+              helper={
+                creditValue >= 1 && receivedValue > 0 && priceOf(creditValue) !== receivedValue
+                  ? `Atenção: ${purchasesLabel(creditValue)} valem ${formatKz(priceOf(creditValue))}.`
+                  : 'Qualquer número a partir de 1.'
+              }
+              error={adjustError}
+            />
+            <TextField
+              label="Nota para o utilizador (opcional)"
+              placeholder="Ex.: o valor transferido foi menor."
+              value={adjustNote}
+              onChangeText={setAdjustNote}
+              maxLength={200}
+            />
+            {!adjustError && approveTarget.compras !== null ? (
+              <Text style={styles.muted}>
+                O utilizador vai ver: «Carregámos {purchasesLabel(creditValue)}. Pediste {approveTarget.compras}, mas o pagamento
+                recebido foi de {formatKz(receivedValue)}.{adjustNote.trim() ? ` ${adjustNote.trim()}` : ''}»
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </Sheet>
+
       {/* Rejeitar com motivo */}
       <Sheet
         visible={!!rejectTarget}
@@ -502,6 +711,87 @@ export default function AdminPaymentsScreen() {
         />
       </Sheet>
     </Screen>
+  );
+}
+
+/** Foto do comprovativo guardada no servidor das notificações (carregamentos novos). */
+function ServerReceipt({
+  paymentId,
+  auto,
+  onOpen,
+  styles,
+}: {
+  paymentId: string;
+  /** Carrega logo (pendentes); nos outros, só quando se toca. */
+  auto: boolean;
+  onOpen: (uri: string) => void;
+  styles: ReturnType<typeof makeStyles>;
+}) {
+  const t = useTheme();
+  const [state, setState] = useState<'idle' | 'loading' | 'none' | 'error' | { uri: string }>(auto ? 'loading' : 'idle');
+
+  const fetchPhoto = useCallback(async (): Promise<'none' | 'error' | { uri: string }> => {
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) throw new Error('sem sessão');
+      const uri = await fetchReceiptImage(token, paymentId);
+      return uri ? { uri } : 'none';
+    } catch (error) {
+      console.warn('[AdminPayments] Foto do comprovativo:', error);
+      return 'error';
+    }
+  }, [paymentId]);
+
+  const load = () => {
+    setState('loading');
+    void fetchPhoto().then(setState);
+  };
+
+  useEffect(() => {
+    if (!auto) return;
+    let alive = true;
+    void fetchPhoto().then((result) => alive && setState(result));
+    return () => {
+      alive = false;
+    };
+  }, [auto, fetchPhoto]);
+
+  if (typeof state === 'object') {
+    return (
+      <Pressable
+        onPress={() => onOpen(state.uri)}
+        style={styles.receiptWrapper}
+        accessibilityRole="button"
+        accessibilityLabel="Ver comprovativo"
+      >
+        <Image source={{ uri: state.uri }} style={styles.receiptThumb} contentFit="cover" />
+        <View style={styles.receiptOverlay}>
+          <Ionicons name="expand-outline" size={20} color={t.colors.textOnDark} />
+          <Text style={styles.receiptOverlayText}>Ver comprovativo</Text>
+        </View>
+      </Pressable>
+    );
+  }
+  if (state === 'loading') {
+    return (
+      <View style={styles.noReceipt}>
+        <ActivityIndicator color={t.colors.primary} />
+      </View>
+    );
+  }
+  if (state === 'none') {
+    return (
+      <View style={styles.noReceipt}>
+        <Ionicons name="logo-whatsapp" size={20} color={t.colors.textSubtle} />
+        <Text style={styles.muted}>Sem foto no servidor: pode ter vindo pelo WhatsApp, com este ID</Text>
+      </View>
+    );
+  }
+  return (
+    <Pressable onPress={load} style={styles.noReceipt} accessibilityRole="button">
+      <Ionicons name={state === 'error' ? 'refresh' : 'image-outline'} size={20} color={t.colors.primary} />
+      <Text style={styles.muted}>{state === 'error' ? 'Não foi possível abrir a foto. Tocar para tentar de novo' : 'Ver a foto do comprovativo'}</Text>
+    </Pressable>
   );
 }
 
@@ -562,6 +852,8 @@ const makeStyles = (t: Theme) =>
     },
 
     actionsRow: { flexDirection: 'row', gap: t.space.sm, marginTop: t.space.xxs },
+    headerStack: { gap: t.space.md },
+    sheetBody: { gap: t.space.md },
     actionBtn: { flex: 1 },
 
     allLoaded: { ...t.type.caption, color: t.colors.textSubtle, textAlign: 'center' },

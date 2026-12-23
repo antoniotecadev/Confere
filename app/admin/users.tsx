@@ -2,9 +2,9 @@
  * Admin — gestão de utilizadores.
  *
  * - Pesquisa por ID de utilizador
- * - Estado do Premium, data de expiração e dias restantes
- * - Activar / estender / desactivar Premium à mão
- * - Transferir o Premium para outro telefone (o ID novo do cliente)
+ * - Saldo de compras; ajustar à mão (somar ou tirar, com motivo)
+ * - Transferir o saldo (e o plano antigo) para outro telefone (o ID novo do cliente)
+ * - Antigo plano por período: data de fim, dias restantes; activar / estender / desactivar
  * - Dispositivo e histórico de pagamentos do utilizador
  */
 
@@ -29,6 +29,7 @@ import {
   Sheet,
   TextField,
 } from '@/components/ui';
+import { FREE_PURCHASES, purchasesLabel } from '@/constants/credits';
 import { PLANS } from '@/constants/plans';
 import type { Theme } from '@/constants/theme';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
@@ -61,6 +62,11 @@ export default function AdminUsersScreen() {
   // Folha de activação / alteração de plano
   const [planModal, setPlanModal] = useState(false);
   const [selectedDays, setSelectedDays] = useState(30);
+
+  // Folha de ajuste do saldo
+  const [creditModal, setCreditModal] = useState(false);
+  const [creditDelta, setCreditDelta] = useState('');
+  const [creditReason, setCreditReason] = useState('');
 
   // Folha de transferência para outro telefone
   const [transferModal, setTransferModal] = useState(false);
@@ -102,7 +108,7 @@ export default function AdminUsersScreen() {
     }
 
     setUserData(
-      user ?? { userId: id, isPremium: false, status: null, expiresAt: null, paymentMethod: null, updatedAt: null }
+      user ?? { userId: id, isPremium: false, status: null, expiresAt: null, paymentMethod: null, updatedAt: null, remaining: null }
     );
     setPayments(userPayments);
   };
@@ -165,7 +171,10 @@ export default function AdminUsersScreen() {
       showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
       return;
     }
-    showToast('Premium transferido. O cliente só precisa de abrir a app no telefone novo.', { tone: 'success', duration: 6000 });
+    showToast(
+      `${result.moved ? `${purchasesLabel(result.moved)} transferidas` : 'Plano transferido'}. O cliente só precisa de abrir a app no telefone novo.`,
+      { tone: 'success', duration: 6000 }
+    );
     // Mostra já o telefone novo, com o Premium
     setTransferTo('');
     setSearchId(toId);
@@ -198,16 +207,48 @@ export default function AdminUsersScreen() {
     }
 
     const until = AdminUsersService.formatExpiry(userData?.expiresAt ?? null);
+    const balance = userData?.remaining ?? 0;
+    const what = [
+      balance > 0 ? `as ${purchasesLabel(balance)} do saldo` : null,
+      isPremiumActive ? `o plano ilimitado até ${until}` : null,
+    ]
+      .filter(Boolean)
+      .join(' e ');
     const message =
       `De: ...${fromId.slice(-8)}\nPara: ...${toId.slice(-8)}\n\n` +
-      `O telefone novo fica com Premium até ${until}. O antigo perde o Premium.` +
+      `O telefone novo recebe ${what}. O antigo fica sem nada.` +
       (known
         ? ''
         : '\n\nAtenção: este ID nunca apareceu no Confere. Confirma com o cliente que está bem escrito.');
-    Alert.alert('Transferir Premium?', message, [
+    Alert.alert('Transferir para o telefone novo?', message, [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Transferir', onPress: () => void runTransfer(fromId, toId) },
     ]);
+  };
+
+  // ── Ajustar o saldo ────────────────────────────────────────────────────────
+  const deltaValue = Number(creditDelta.replace(/[^\d-]/g, '')) || 0;
+  const handleAdjustCredits = async () => {
+    if (!deltaValue || !creditReason.trim()) return;
+    Keyboard.dismiss();
+    setIsProcessing(true);
+    const result = await AdminUsersService.adjustCredits(
+      searchId.trim(),
+      deltaValue,
+      creditReason.trim(),
+      adminUser?.email ?? 'unknown',
+      adminUser?.uid ?? 'unknown'
+    );
+    setIsProcessing(false);
+    if (!result.success) {
+      showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
+      return;
+    }
+    setCreditModal(false);
+    setCreditDelta('');
+    setCreditReason('');
+    showToast(`Saldo actualizado: ${purchasesLabel(result.remaining ?? 0)}.`, { tone: 'success' });
+    void handleSearch();
   };
 
   // ── Desactivar Premium ─────────────────────────────────────────────────────
@@ -247,6 +288,7 @@ export default function AdminUsersScreen() {
   const daysColor =
     daysLeft === null ? t.colors.text : daysLeft > 7 ? t.colors.success : daysLeft > 0 ? t.colors.warning : t.colors.danger;
   const device = payments[0]?.deviceInfo;
+  const balance = userData ? (userData.remaining ?? FREE_PURCHASES) : 0;
 
   return (
     <Screen
@@ -293,11 +335,19 @@ export default function AdminUsersScreen() {
                   {userData.userId}
                 </Text>
                 <Badge
-                  label={isPremiumActive ? 'Premium activo' : 'Sem Premium'}
-                  tone={isPremiumActive ? 'success' : 'danger'}
+                  label={isPremiumActive ? 'Plano ilimitado activo' : `Saldo: ${purchasesLabel(balance)}`}
+                  tone={isPremiumActive ? 'success' : balance > 0 ? 'primary' : 'danger'}
                 />
               </View>
             </View>
+
+            <ListItem
+              icon="wallet-outline"
+              title="Saldo de compras"
+              subtitle={userData.remaining === null ? `Ainda não abriu a app com internet: começa com ${FREE_PURCHASES} grátis` : undefined}
+              trailing={<Text style={styles.strongValue}>{balance}</Text>}
+              divider
+            />
 
             {userData.expiresAt ? (
               <ListItem
@@ -325,8 +375,15 @@ export default function AdminUsersScreen() {
               <ListItem icon="card-outline" title="Método" trailing={userData.paymentMethod} divider />
             ) : null}
 
-            {isPremiumActive ? (
-              <View style={styles.transferRow}>
+            <View style={styles.transferRow}>
+              <Button
+                title="Ajustar saldo"
+                icon="wallet-outline"
+                variant="secondary"
+                onPress={() => setCreditModal(true)}
+                disabled={isProcessing}
+              />
+              {isPremiumActive || (userData.remaining ?? 0) > 0 ? (
                 <Button
                   title="Transferir para outro telefone"
                   icon="phone-portrait-outline"
@@ -334,8 +391,8 @@ export default function AdminUsersScreen() {
                   onPress={() => setTransferModal(true)}
                   disabled={isProcessing}
                 />
-              </View>
-            ) : null}
+              ) : null}
+            </View>
 
             <View style={styles.actionsRow}>
               {isPremiumActive && (
@@ -349,8 +406,9 @@ export default function AdminUsersScreen() {
                 />
               )}
               <Button
-                title={isPremiumActive ? 'Estender plano' : 'Activar Premium'}
+                title={isPremiumActive ? 'Estender plano ilimitado' : 'Dar plano ilimitado'}
                 icon="add-circle-outline"
+                variant="ghost"
                 onPress={() => setPlanModal(true)}
                 loading={isProcessing}
                 style={styles.actionBtn}
@@ -410,7 +468,13 @@ export default function AdminUsersScreen() {
                   return (
                     <ListItem
                       key={item.id}
-                      title={`${AdminUsersService.formatDuration(item.durationDays)} — ${formatKz(item.amount)}`}
+                      title={`${
+                        item.compras
+                          ? item.creditedCompras !== undefined && item.creditedCompras !== item.compras
+                            ? `${purchasesLabel(item.creditedCompras)} (pediu ${item.compras})`
+                            : purchasesLabel(item.compras)
+                          : `Plano ${AdminUsersService.formatDuration(item.durationDays ?? 30)}`
+                      } — ${formatKz(item.amount)}`}
                       subtitle={item.rejectReason ? `${date} · Motivo: ${item.rejectReason}` : date}
                       trailing={<Badge label={status.label} tone={status.tone} />}
                       divider={index < payments.length - 1}
@@ -429,8 +493,8 @@ export default function AdminUsersScreen() {
       <Sheet
         visible={transferModal}
         onClose={() => setTransferModal(false)}
-        title="Transferir Premium"
-        subtitle="Para quando o cliente muda de telefone, ou no iPhone pagou no Safari e depois instalou a app."
+        title="Transferir para outro telefone"
+        subtitle="Para quando o cliente muda de telefone, limpa os dados, ou no iPhone carregou no Safari e depois instalou a app."
         footer={
           <>
             <Button
@@ -447,7 +511,7 @@ export default function AdminUsersScreen() {
           label="ID do telefone novo"
           icon="phone-portrait-outline"
           placeholder="Cola aqui o ID novo..."
-          helper="No telefone novo, o cliente abre o Confere e vê o ID em Premium → «O teu ID»."
+          helper="No telefone novo, o cliente abre o Confere e vê o ID em «As minhas compras» → «O teu ID»."
           value={transferTo}
           onChangeText={setTransferTo}
           onSubmitEditing={handleTransfer}
@@ -457,11 +521,57 @@ export default function AdminUsersScreen() {
         />
       </Sheet>
 
+      {/* Ajustar o saldo */}
+      <Sheet
+        visible={creditModal}
+        onClose={() => setCreditModal(false)}
+        title="Ajustar saldo"
+        subtitle={`Saldo actual: ${purchasesLabel(balance)}`}
+        footer={
+          <>
+            <Button
+              title={
+                deltaValue > 0
+                  ? `Adicionar ${purchasesLabel(deltaValue)}`
+                  : deltaValue < 0
+                    ? `Tirar ${purchasesLabel(-deltaValue)}`
+                    : 'Ajustar'
+              }
+              icon="checkmark-outline"
+              onPress={handleAdjustCredits}
+              disabled={!deltaValue || !creditReason.trim()}
+              loading={isProcessing}
+            />
+            <Button title="Cancelar" variant="ghost" onPress={() => setCreditModal(false)} />
+          </>
+        }
+      >
+        <View style={styles.sheetBody}>
+          <TextField
+            label="Compras a adicionar"
+            placeholder="Ex.: 5 (ou -2 para tirar)"
+            keyboardType="numbers-and-punctuation"
+            value={creditDelta}
+            onChangeText={(value) => setCreditDelta(value.replace(/[^\d-]/g, '').slice(0, 5))}
+            helper={deltaValue ? `Fica com ${purchasesLabel(Math.max(0, balance + deltaValue))}.` : 'Usa um número negativo para tirar.'}
+            autoFocus
+          />
+          <TextField
+            label="Motivo"
+            placeholder="Ex.: oferta, compensação, engano no carregamento"
+            value={creditReason}
+            onChangeText={setCreditReason}
+            helper="Fica no registo de auditoria."
+            maxLength={200}
+          />
+        </View>
+      </Sheet>
+
       {/* Escolha do plano */}
       <Sheet
         visible={planModal}
         onClose={() => setPlanModal(false)}
-        title={isPremiumActive ? 'Estender plano' : 'Activar Premium'}
+        title={isPremiumActive ? 'Estender plano ilimitado' : 'Dar plano ilimitado'}
         subtitle={`Escolhe a duração a ${isPremiumActive ? 'adicionar' : 'activar'}:`}
         footer={
           <>
@@ -502,7 +612,8 @@ export default function AdminUsersScreen() {
 const makeStyles = (t: Theme) =>
   StyleSheet.create({
     content: { width: '100%', maxWidth: ADMIN_MAX_WIDTH, alignSelf: 'center' },
-    transferRow: { paddingHorizontal: t.space.md, paddingTop: t.space.md },
+    transferRow: { paddingHorizontal: t.space.md, paddingTop: t.space.md, gap: t.space.sm },
+    sheetBody: { gap: t.space.md },
 
     userHeader: {
       flexDirection: 'row',

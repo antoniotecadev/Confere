@@ -19,6 +19,8 @@ export interface Cart {
   items: CartItem[];
   total: number;
   dailyBudget?: number;
+  /** Quando se gastou a compra (1.º produto). A compra fica aberta 24 h; ver utils/purchase.ts. */
+  chargedAt?: number;
 }
 
 export const CartsStorage = {

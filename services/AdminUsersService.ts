@@ -3,14 +3,16 @@
  *
  * Gestão manual de utilizadores pelo painel de admin:
  * - Pesquisar por ID
- * - Ver estado de Premium e histórico de pagamentos
- * - Activar / Desactivar Premium
- * - Alterar plano (estender / forçar expiração)
+ * - Ver o saldo de compras, o antigo plano por período e o histórico de pagamentos
+ * - Ajustar o saldo à mão (com motivo)
+ * - Transferir o saldo (e o plano) para outro telefone
+ * - Activar / desactivar / estender o antigo plano por período
  */
 
 import { database } from '@/config/firebaseConfig';
 import { withTimeout } from '@/services/network';
-import { get, ref, serverTimestamp, update } from 'firebase/database';
+import { FREE_PURCHASES } from '@/constants/credits';
+import { get, increment, ref, serverTimestamp, update } from 'firebase/database';
 import { AuditLogService } from './AuditLogService';
 
 /** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
@@ -23,12 +25,18 @@ export interface AdminUserData {
   expiresAt: number | null;
   paymentMethod: string | null;
   updatedAt: number | null;
+  /** Saldo de compras; null = ainda não abriu a app com internet (vai começar com as grátis). */
+  remaining: number | null;
 }
 
 export interface AdminUserPayment {
   id: string;
   amount: number;
-  durationDays: number;
+  /** Carregamentos: compras pedidas e carregadas. */
+  compras?: number;
+  creditedCompras?: number;
+  /** Pagamentos antigos por período. */
+  durationDays?: number;
   receiptUri?: string;
   status: 'pending' | 'approved' | 'rejected' | 'expired';
   createdAt: number;
@@ -59,6 +67,7 @@ export class AdminUsersService {
       expiresAt:     data.expiresAt ?? null,
       paymentMethod: data.paymentMethod ?? null,
       updatedAt:     data.updatedAt ?? null,
+      remaining:     typeof data.remaining === 'number' ? data.remaining : null,
     };
   }
 
@@ -161,16 +170,55 @@ export class AdminUsersService {
   }
 
   /**
-   * Passa o Premium de um telefone para outro (o cliente mudou de telefone, ou no iPhone pagou
-   * no Safari e instalou a app depois). O novo fica com a mesma data de fim (ou a dele, se for
-   * mais tarde) e o antigo deixa de ter Premium. Os dois numa só escrita: ou ambos, ou nenhum.
+   * Soma (ou tira, com `delta` negativo) compras ao saldo, com motivo no registo de auditoria.
+   * Usa `increment`: se o telemóvel gastar uma compra ao mesmo tempo, nenhuma escrita apaga a outra.
+   */
+  static async adjustCredits(
+    userId: string,
+    delta: number,
+    reason: string,
+    adminEmail: string,
+    adminUid: string
+  ): Promise<{ success: boolean; message?: string; remaining?: number }> {
+    if (!Number.isInteger(delta) || delta === 0) return { success: false, message: 'Escreve um número diferente de 0.' };
+    try {
+      const snap = await withTimeout(get(ref(database, `users/${userId}/remaining`)), TIMEOUT_MS, 'ler saldo');
+      const current: number | null = typeof snap.val() === 'number' ? snap.val() : null;
+      const before = current ?? FREE_PURCHASES;
+      if (before + delta < 0) return { success: false, message: `O saldo é ${before}: não dá para tirar ${-delta}.` };
+      await withTimeout(
+        update(ref(database), {
+          [`users/${userId}/remaining`]: current === null ? before + delta : increment(delta),
+          [`users/${userId}/updatedAt`]: serverTimestamp(),
+        }),
+        TIMEOUT_MS,
+        'ajustar saldo'
+      );
+      AuditLogService.log({
+        action: 'credits_adjust',
+        adminEmail,
+        adminUid,
+        targetUserId: userId,
+        details: { delta, before, after: before + delta, reason: reason.slice(0, 200) },
+      });
+      return { success: true, remaining: before + delta };
+    } catch (error) {
+      console.error('[AdminUsers] Erro ao ajustar o saldo:', error);
+      return { success: false, message: 'Não foi possível ajustar o saldo. Confirma se tens internet e tenta outra vez.' };
+    }
+  }
+
+  /**
+   * Passa o saldo de compras (e o antigo plano, se ainda estiver activo) de um telefone para
+   * outro: o cliente mudou de telefone, limpou os dados, ou no iPhone carregou no Safari e
+   * instalou a app depois. O antigo fica com 0. Tudo numa só escrita: ou tudo, ou nada.
    */
   static async transferPremium(
     fromId: string,
     toId: string,
     adminEmail: string,
     adminUid: string
-  ): Promise<{ success: boolean; message?: string; expiresAt?: number }> {
+  ): Promise<{ success: boolean; message?: string; expiresAt?: number; moved?: number }> {
     if (!this.isValidUserId(toId)) return { success: false, message: 'O ID novo não é válido.' };
     if (fromId === toId) return { success: false, message: 'O ID novo é igual ao actual.' };
     try {
@@ -181,43 +229,55 @@ export class AdminUsersService {
       const from = fromSnap.val() ?? {};
       const to = toSnap.val() ?? {};
       const now = Date.now();
-      if (!(from.isPremium && from.status === 'approved' && (from.expiresAt ?? 0) > now)) {
-        return { success: false, message: 'Este utilizador já não tem Premium activo para transferir.' };
+      const planActive = !!(from.isPremium && from.status === 'approved' && (from.expiresAt ?? 0) > now);
+      const moved: number = typeof from.remaining === 'number' ? from.remaining : 0;
+      if (!planActive && moved <= 0) {
+        return { success: false, message: 'Este utilizador não tem compras nem plano activo para transferir.' };
       }
-      const toExpiry = to.isPremium && to.status === 'approved' ? (to.expiresAt ?? 0) : 0;
-      const expiresAt: number = Math.max(from.expiresAt, toExpiry);
 
-      await withTimeout(
-        update(ref(database), {
+      const changes: Record<string, unknown> = {
+        [`users/${toId}/transferredFrom`]: fromId,
+        [`users/${toId}/updatedAt`]: serverTimestamp(),
+        [`users/${fromId}/transferredTo`]: toId,
+        [`users/${fromId}/updatedAt`]: serverTimestamp(),
+      };
+      if (moved > 0) {
+        // O telefone novo ainda sem saldo fica com o do antigo (as grátis não se somam outra vez)
+        changes[`users/${toId}/remaining`] = typeof to.remaining === 'number' ? increment(moved) : moved;
+        changes[`users/${fromId}/remaining`] = 0;
+      }
+      let expiresAt: number | undefined;
+      if (planActive) {
+        const toExpiry = to.isPremium && to.status === 'approved' ? (to.expiresAt ?? 0) : 0;
+        expiresAt = Math.max(from.expiresAt, toExpiry);
+        Object.assign(changes, {
           [`users/${toId}/isPremium`]: true,
           [`users/${toId}/status`]: 'approved',
           [`users/${toId}/expiresAt`]: expiresAt,
           [`users/${toId}/paymentMethod`]: 'transfer',
-          [`users/${toId}/transferredFrom`]: fromId,
-          [`users/${toId}/updatedAt`]: serverTimestamp(),
           [`users/${fromId}/isPremium`]: false,
           [`users/${fromId}/status`]: 'inactive',
           [`users/${fromId}/expiresAt`]: null,
-          [`users/${fromId}/transferredTo`]: toId,
-          [`users/${fromId}/updatedAt`]: serverTimestamp(),
-        }),
-        TIMEOUT_MS,
-        'transferir Premium'
-      );
+        });
+      } else if (!to.status) {
+        changes[`users/${toId}/status`] = 'credits';
+      }
+
+      await withTimeout(update(ref(database), changes), TIMEOUT_MS, 'transferir');
 
       AuditLogService.log({
         action: 'premium_transfer',
         adminEmail,
         adminUid,
         targetUserId: fromId,
-        details: { from: fromId, to: toId, expiresAt },
+        details: { from: fromId, to: toId, moved, ...(expiresAt ? { expiresAt } : null) },
       });
-      return { success: true, expiresAt };
+      return { success: true, expiresAt, moved };
     } catch (error) {
-      console.error('[AdminUsers] Erro ao transferir Premium:', error);
+      console.error('[AdminUsers] Erro ao transferir:', error);
       return {
         success: false,
-        message: 'Não foi possível transferir o Premium. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.',
+        message: 'Não foi possível transferir. Confirma se tens internet (dados móveis ou Wi-Fi) e tenta outra vez.',
       };
     }
   }

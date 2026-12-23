@@ -3,7 +3,7 @@ import { DarkTheme, DefaultTheme, ThemeProvider, type Theme as NavTheme } from '
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { AppState, Platform, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
 
@@ -56,12 +56,10 @@ export default function RootLayout() {
     initNotifications();
     void syncWebPush();
 
-    // Calcula o acesso (Premium / teste grátis) ao abrir e sempre que a app volta ao primeiro plano
+
+    // Saldo de compras: agora, ao voltar à app, quando a internet volta e de 30 em 30 minutos
     void PremiumService.getAccess();
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void PremiumService.getAccess();
-    });
-    return () => subscription.remove();
+    return PremiumService.startAutoSync();
   }, []);
 
   // O fundo da navegação usa as cores do tema: evita o "flash" branco entre ecrãs e no modo escuro

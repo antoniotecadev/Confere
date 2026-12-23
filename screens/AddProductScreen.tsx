@@ -47,7 +47,7 @@ import {
 } from '@/utils/label-ocr';
 import { parseLabel } from '@/utils/label-parser';
 import { NO_INTERNET } from '@/utils/offline-message';
-import { requireEditAccess } from '@/utils/paywall';
+import { chargeOnFirstProduct, requireCartEdit } from '@/utils/purchase';
 import { toPersistableImageUri } from '@/utils/persistable-image';
 import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
 import { cartRoute, goBackOr } from '@/utils/routes';
@@ -301,8 +301,6 @@ export default function AddProductScreen() {
       valid = false;
     }
     if (!valid) return;
-    if (!(await requireEditAccess())) return;
-
     setSaving(true);
     try {
       const current = await CartsStorage.getCartById(cartId);
@@ -310,6 +308,7 @@ export default function AddProductScreen() {
         showToast('Este carrinho já não existe.', { tone: 'danger' });
         return;
       }
+      if (!(await requireCartEdit(current))) return;
       const product: CartItem = {
         id: Date.now().toString(),
         name: productName,
@@ -318,7 +317,13 @@ export default function AddProductScreen() {
         imageUri: imageUri ?? undefined,
       };
       const items = [...current.items, product];
-      const next: Cart = { ...current, items, total: items.reduce((sum, item) => sum + item.price * item.quantity, 0) };
+      const charge = await chargeOnFirstProduct(current, {
+        ...current,
+        items,
+        total: items.reduce((sum, item) => sum + item.price * item.quantity, 0),
+      });
+      if (charge.status === 'blocked') return;
+      const next: Cart = charge.cart;
       await CartsStorage.updateCart(next);
       setCart(next);
       setSavedCount((count) => count + 1);
@@ -329,7 +334,8 @@ export default function AddProductScreen() {
       setSuggestions([]);
       setPriceAlert(null);
       setFocusedField('name');
-      showToast(`${productName} adicionado ao carrinho`, { tone: 'success' });
+      // Ao começar a compra já aparece o aviso do saldo
+      if (charge.status === 'ok') showToast(`${productName} adicionado ao carrinho`, { tone: 'success' });
     } catch (error) {
       console.error('Erro ao guardar produto:', error);
       showToast('Não foi possível guardar o produto. Tenta de novo.', { tone: 'danger' });

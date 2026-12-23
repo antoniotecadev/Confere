@@ -2,44 +2,47 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { LOW_BALANCE, purchasesLabel } from '@/constants/credits';
 import type { Theme } from '@/constants/theme';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { ROUTES } from '@/utils/routes';
 
 /**
- * Cartão com o estado do acesso: dias de teste grátis que faltam, teste terminado ou pagamento em validação.
- * Não mostra nada a quem já é Premium.
+ * Saldo de compras: quantas idas ao supermercado ainda tem, aviso quando está a acabar e
+ * carregamento em validação. Não mostra nada a quem tem o antigo plano ilimitado.
  */
 export function AccessBanner({ style }: { style?: StyleProp<ViewStyle> }) {
   const access = useAccess();
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
-  if (!access || access.state === 'premium') return null;
+  if (!access || access.mode === 'unlimited') return null;
 
-  const pending = access.paymentStatus === 'pending';
-  const expired = access.state === 'expired';
-  const days = access.trialDaysLeft;
-
-  const content = pending
+  const { remaining, pendingPayment } = access;
+  const content = pendingPayment
     ? {
         icon: 'time-outline' as const,
-        title: 'Pagamento em validação',
-        body: 'Avisamos-te assim que o Premium estiver activo.',
+        title: `Carregamento em validação${remaining > 0 ? ` · tens ${purchasesLabel(remaining)}` : ''}`,
+        body: pendingPayment.compras
+          ? `Pediste ${purchasesLabel(pendingPayment.compras)}. Avisamos-te quando estiverem no saldo.`
+          : 'Avisamos-te quando estiver confirmado.',
         tone: 'info' as const,
       }
-    : expired
+    : remaining === 0
       ? {
-          icon: 'lock-closed-outline' as const,
-          title: 'O teu teste grátis terminou',
-          body: 'Activa o Premium para criar carrinhos e adicionar produtos.',
+          icon: 'cart-outline' as const,
+          title: 'Sem compras disponíveis',
+          body: 'Carrega compras para a próxima ida ao supermercado.',
           tone: 'warning' as const,
         }
       : {
-          icon: 'gift-outline' as const,
-          title: days <= 1 ? 'Último dia de teste grátis' : `Teste grátis: faltam ${days} dias`,
-          body: 'Tens acesso a tudo. Depois, activa o Premium para continuar a criar carrinhos.',
-          tone: days <= 2 ? ('warning' as const) : ('info' as const),
+          icon: 'wallet-outline' as const,
+          title: remaining <= LOW_BALANCE ? `Só te ${remaining === 1 ? 'fica' : 'ficam'} ${purchasesLabel(remaining)}` : `Tens ${purchasesLabel(remaining)}`,
+          body:
+            remaining <= LOW_BALANCE
+              ? 'Carrega antes da próxima ida ao supermercado.'
+              : 'Cada ida ao supermercado usa 1 compra.',
+          tone: remaining <= LOW_BALANCE ? ('warning' as const) : ('info' as const),
         };
 
   const warning = content.tone === 'warning';
@@ -49,7 +52,7 @@ export function AccessBanner({ style }: { style?: StyleProp<ViewStyle> }) {
     <Pressable
       onPress={() => router.push(ROUTES.premium as never)}
       accessibilityRole="button"
-      accessibilityLabel={`${content.title}. ${content.body} Ver Premium`}
+      accessibilityLabel={`${content.title}. ${content.body} Ver as minhas compras`}
       style={({ pressed }) => [
         styles.card,
         { backgroundColor: warning ? theme.colors.warningSoft : theme.colors.primarySoft },

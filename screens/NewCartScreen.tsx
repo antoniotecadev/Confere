@@ -7,7 +7,7 @@ import { AppHeader, Button, Screen, SectionHeader, TextField } from '@/component
 import type { Theme } from '@/constants/theme';
 import { useThemedStyles } from '@/hooks/use-theme';
 import { CartsStorage, type Cart } from '@/utils/carts-storage';
-import { requireEditAccess } from '@/utils/paywall';
+import { requireNewPurchase } from '@/utils/purchase';
 import { parsePrice } from '@/utils/price';
 import { cartRoute, ROUTES } from '@/utils/routes';
 import { supermarkets } from '@/utils/supermarkets';
@@ -27,7 +27,7 @@ export default function NewCartScreen() {
       setNameError('Escolhe um supermercado ou escreve o nome.');
       return;
     }
-    if (!(await requireEditAccess())) return;
+    if (!(await requireNewPurchase())) return;
 
     const dailyBudget = parsePrice(budget);
     const cart: Cart = {

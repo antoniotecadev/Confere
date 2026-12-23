@@ -5,6 +5,7 @@ import { ActivityIndicator, Alert, Linking, Platform, Switch, View } from 'react
 
 import { InstallAppSheet } from '@/components/InstallApp';
 import { AppHeader, Card, ListItem, Screen, SectionHeader, SkeletonList } from '@/components/ui';
+import { purchasesLabel } from '@/constants/credits';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme } from '@/hooks/use-theme';
 import { useWebPushState } from '@/hooks/use-web-push';
@@ -17,8 +18,8 @@ type StorageStats = Awaited<ReturnType<typeof BackupService.getStorageStats>>;
 type Busy = 'backup' | 'restore' | 'clear' | 'push' | null;
 
 const PUSH_SUBTITLE: Record<Exclude<WebPushState, 'unavailable'>, string> = {
-  on: 'Lembretes dos dias de compras e avisos do Premium',
-  off: 'Desligadas. Liga para receberes lembretes e avisos do Premium',
+  on: 'Lembretes dos dias de compras e avisos dos carregamentos',
+  off: 'Desligadas. Liga para receberes lembretes e avisos dos carregamentos',
   denied: 'Bloqueadas neste browser. Autoriza-as nas definições do site',
   install: 'Instala o Confere no ecrã principal para as receberes',
 };
@@ -88,7 +89,7 @@ export default function SettingsScreen() {
     try {
       const result = await BackupService.restoreBackup();
       if (result.success) {
-        showToast('Dados restaurados', { tone: 'success' });
+        showToast(result.idRestored ? 'Dados e saldo de compras restaurados' : 'Dados restaurados', { tone: 'success' });
         router.replace(ROUTES.home as Href);
       } else if (result.error !== RESTORE_CANCELLED) {
         showToast(result.error || 'Não foi possível restaurar a cópia de segurança.', { tone: 'danger' });
@@ -104,7 +105,7 @@ export default function SettingsScreen() {
     if (busy) return;
     Alert.alert(
       'Restaurar cópia de segurança?',
-      'Os dados que tens agora neste telemóvel vão ser substituídos pelos do ficheiro.',
+      'Os dados que tens agora neste telemóvel vão ser substituídos pelos do ficheiro. Se a cópia for de outro telemóvel, o saldo de compras dela vem também.',
       [
         { text: 'Cancelar', style: 'cancel' },
         { text: 'Restaurar', style: 'destructive', onPress: restoreBackup },
@@ -168,11 +169,13 @@ export default function SettingsScreen() {
   };
 
   const premiumSubtitle =
-    access?.state === 'premium'
-      ? 'Activo'
-      : access?.paymentStatus === 'pending'
-        ? 'Pagamento em validação'
-        : 'Ver planos e pagamento';
+    access?.mode === 'unlimited'
+      ? 'Plano ilimitado activo'
+      : access?.pendingPayment
+        ? 'Carregamento em validação'
+        : access
+          ? `Saldo: ${purchasesLabel(access.remaining)}`
+          : 'Saldo e carregamentos';
 
   return (
     <Screen header={<AppHeader title="Definições" back backFallback={ROUTES.more as Href} />}>
@@ -257,8 +260,8 @@ export default function SettingsScreen() {
       <SectionHeader title="Conta" />
       <Card padding="none">
         <ListItem
-          icon="star-outline"
-          title="Premium"
+          icon="wallet-outline"
+          title="As minhas compras"
           subtitle={premiumSubtitle}
           onPress={() => router.push(ROUTES.premium as Href)}
           divider

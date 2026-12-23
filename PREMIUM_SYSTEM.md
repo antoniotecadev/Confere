@@ -1,3 +1,9 @@
+> **Desactualizado (dezembro de 2026).** O teste de 7 dias e os planos por período foram substituídos
+> pelo saldo de compras ("Carregar compras"): 1 compra = 1 ida ao supermercado, 100 Kz cada, mínimo 10,
+> 3 grátis para começar. Ver `constants/credits.ts`, `services/PremiumService.ts`, `utils/purchase.ts`
+> e as regras em `firebase/database.rules.json`. Este documento fica como histórico do sistema antigo
+> (os planos por período ainda activos continuam a funcionar até à data de fim).
+
 # 🛡️ Sistema Premium Offline-First - Documentação Completa
 
 ## 📋 Visão Geral

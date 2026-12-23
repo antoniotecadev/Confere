@@ -7,6 +7,7 @@ import { AccessBanner } from '@/components/AccessBanner';
 import { InstallAppSheet, useInstallState } from '@/components/InstallApp';
 import { AppHeader, Card, ListItem, Screen, SectionHeader } from '@/components/ui';
 import type { Theme } from '@/constants/theme';
+import { purchasesLabel } from '@/constants/credits';
 import { useAccess } from '@/hooks/use-access';
 import { useThemedStyles } from '@/hooks/use-theme';
 import { ROUTES } from '@/utils/routes';
@@ -29,9 +30,14 @@ export default function MoreScreen() {
 
   const account: Item[] = [
     {
-      icon: 'star-outline',
-      title: 'Premium',
-      subtitle: access?.state === 'premium' ? 'Activo' : 'Ver planos e pagamento',
+      icon: 'wallet-outline',
+      title: 'As minhas compras',
+      subtitle:
+        access?.mode === 'unlimited'
+          ? 'Plano ilimitado activo'
+          : access
+            ? `Saldo: ${purchasesLabel(access.remaining)} · Carregar`
+            : 'Saldo e carregamentos',
       href: ROUTES.premium,
     },
     { icon: 'settings-outline', title: 'Definições', subtitle: 'Cópia de segurança e dados', href: ROUTES.settings },

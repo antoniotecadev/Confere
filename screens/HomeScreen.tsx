@@ -26,7 +26,7 @@ import { BudgetService, type BudgetStats } from '@/services/BudgetService';
 import { CartsStorage, type Cart } from '@/utils/carts-storage';
 import { ComparisonsStorage, type Comparison } from '@/utils/comparisons-storage';
 import { formatShortDate, isThisMonth, monthName } from '@/utils/date';
-import { requireEditAccess } from '@/utils/paywall';
+import { requireNewPurchase } from '@/utils/purchase';
 import { formatKz } from '@/utils/price';
 import { cartRoute, checkCartRoute, ROUTES } from '@/utils/routes';
 import { getSupermarketLogo } from '@/utils/supermarkets';
@@ -75,7 +75,7 @@ export default function HomeScreen() {
   };
 
   const createCart = async () => {
-    if (!(await requireEditAccess())) return;
+    if (!(await requireNewPurchase())) return;
     router.push(ROUTES.newCart);
   };
 

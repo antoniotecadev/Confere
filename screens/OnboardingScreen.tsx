@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui';
 import type { Theme } from '@/constants/theme';
 import { useThemedStyles } from '@/hooks/use-theme';
-import { TRIAL_DAYS } from '@/services/PremiumService';
+import { FREE_PURCHASES } from '@/constants/credits';
 import { completeOnboarding } from '@/utils/onboarding';
 import { ROUTES } from '@/utils/routes';
 
@@ -127,7 +127,7 @@ export default function OnboardingScreen() {
             <View key={slide.id} style={[styles.dot, i === index && styles.dotActive]} />
           ))}
         </View>
-        {isLast ? <Text style={styles.trial}>Experimenta tudo grátis durante {TRIAL_DAYS} dias.</Text> : null}
+        {isLast ? <Text style={styles.trial}>Começas com {FREE_PURCHASES} compras grátis. O histórico, as listas e as estatísticas são sempre grátis.</Text> : null}
         <Button
           title={isLast ? 'Começar' : 'Continuar'}
           iconRight={isLast ? undefined : 'arrow-forward'}

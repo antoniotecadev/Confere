@@ -16,6 +16,12 @@ export function formatShortDate(value: string | number | Date, now = new Date())
   return date.getFullYear() === now.getFullYear() ? base : `${base} ${date.getFullYear()}`;
 }
 
+/** "09:05" */
+export function formatTime(value: string | number | Date): string {
+  const date = new Date(value);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
 /** "dezembro" */
 export const monthName = (date = new Date()) => MONTHS[date.getMonth()];
 

@@ -1,53 +1,82 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
+import { PRICE_PER_PURCHASE } from '@/constants/credits';
 import type { Theme } from '@/constants/theme';
 import { useAccess } from '@/hooks/use-access';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { getPaywallReason, hidePaywall, subscribePaywall } from '@/utils/paywall';
+import { formatKz } from '@/utils/price';
 import { ROUTES } from '@/utils/routes';
-import { hidePaywall, isPaywallVisible, subscribePaywall } from '@/utils/paywall';
 
-/** Folha mostrada quando alguém sem Premium (e com o teste grátis terminado) tenta criar ou editar. */
+/**
+ * Folha mostrada quando não dá para mexer num carrinho:
+ *  - sem compras disponíveis para começar uma nova (com o atalho para carregar);
+ *  - a compra deste carrinho já fechou (24 h depois do 1.º produto): fica no histórico.
+ */
 export function PaywallHost() {
-  const visible = useSyncExternalStore(subscribePaywall, isPaywallVisible, () => false);
+  const reason = useSyncExternalStore(subscribePaywall, getPaywallReason, () => null);
   const access = useAccess();
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
-  const pending = access?.paymentStatus === 'pending';
+  const pending = !!access?.pendingPayment;
+
+  // Carregaram entretanto (ex.: o admin aprovou): a folha fecha-se e basta tocar outra vez
+  useEffect(() => {
+    if (reason === 'empty' && access?.canStart) hidePaywall();
+  }, [reason, access?.canStart]);
 
   const go = (href: string) => {
     hidePaywall();
     router.push(href as never);
   };
 
+  const closed = reason === 'closed';
+  const content = closed
+    ? {
+        icon: 'lock-closed-outline' as const,
+        title: 'Esta compra já fechou',
+        body: 'Cada compra fica aberta 24 horas depois do 1.º produto. Este carrinho fica no histórico: podes vê-lo, conferi-lo e partilhá-lo. Para uma nova ida ao supermercado, cria um carrinho novo.',
+      }
+    : pending
+      ? {
+          icon: 'time-outline' as const,
+          title: 'Carregamento em validação',
+          body: 'Recebemos o teu pedido. Assim que o pagamento for confirmado, as compras aparecem no teu saldo. Normalmente demora poucas horas.',
+        }
+      : {
+          icon: 'cart-outline' as const,
+          title: 'Sem compras disponíveis',
+          body: `Cada ida ao supermercado usa 1 compra (${formatKz(PRICE_PER_PURCHASE)}). Continuas a ver os teus carrinhos, o histórico e as estatísticas.`,
+        };
+
   return (
-    <Sheet visible={visible} onClose={hidePaywall}>
+    <Sheet visible={reason !== null} onClose={hidePaywall}>
       <View style={styles.content}>
         <View style={styles.iconCircle}>
-          <Ionicons name={pending ? 'time-outline' : 'star'} size={32} color={theme.colors.primary} />
+          <Ionicons name={content.icon} size={32} color={theme.colors.primary} />
         </View>
         <Text style={styles.title} accessibilityRole="header">
-          {pending ? 'Pagamento em validação' : 'O teu teste grátis terminou'}
+          {content.title}
         </Text>
-        <Text style={styles.body}>
-          {pending
-            ? 'Recebemos o teu comprovativo. Assim que for validado, podes voltar a criar carrinhos. Normalmente demora poucas horas.'
-            : 'Continuas a ver os teus carrinhos, o histórico e as estatísticas. Para criar carrinhos e adicionar produtos, activa o Premium.'}
-        </Text>
+        <Text style={styles.body}>{content.body}</Text>
       </View>
       <View style={styles.actions}>
-        {!pending && <Button title="Activar Premium" icon="star" onPress={() => go(ROUTES.premium)} />}
-        <Button
-          title="Falar connosco"
-          variant={pending ? 'primary' : 'secondary'}
-          icon="chatbubble-ellipses-outline"
-          onPress={() => go(ROUTES.contact)}
-        />
-        <Button title="Agora não" variant="ghost" onPress={hidePaywall} />
+        {closed ? (
+          <Button title="Nova compra" icon="add" onPress={() => go(ROUTES.newCart)} />
+        ) : pending ? (
+          <Button title="Ver as minhas compras" icon="wallet-outline" onPress={() => go(ROUTES.premium)} />
+        ) : (
+          <Button title="Carregar compras" icon="add-circle-outline" onPress={() => go(ROUTES.premium)} />
+        )}
+        {!closed ? (
+          <Button title="Falar connosco" variant="secondary" icon="chatbubble-ellipses-outline" onPress={() => go(ROUTES.contact)} />
+        ) : null}
+        <Button title={closed ? 'Fechar' : 'Agora não'} variant="ghost" onPress={hidePaywall} />
       </View>
     </Sheet>
   );

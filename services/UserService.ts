@@ -48,6 +48,18 @@ class UserServiceClass {
   }
 
   /**
+   * Passa a usar outro ID (ao restaurar uma cópia de segurança de outro telemóvel): o saldo de
+   * compras está guardado no servidor com o ID, por isso vem com ele.
+   */
+  async adoptUserId(id: string): Promise<boolean> {
+    const clean = this.sanitizeFirebasePath(id);
+    if (!clean || clean.length > 128 || clean !== id) return false;
+    await AsyncStorage.setItem(USER_ID_KEY, clean);
+    this.userId = clean;
+    return true;
+  }
+
+  /**
    * Remove caracteres inválidos para paths do Firebase
    * Firebase não aceita: . # $ [ ] e espaços
    */

@@ -4,12 +4,18 @@ import { cacheDirectory, readAsStringAsync, writeAsStringAsync } from 'expo-file
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
+import { PremiumService } from '@/services/PremiumService';
+import { UserService } from '@/services/UserService';
+import { syncWebPush } from '@/services/WebPush';
+
 interface BackupData {
   version: string;
   timestamp: string;
   carts: string;
   comparisons: string;
   hasSeenOnboarding: string | null;
+  /** ID da app: o saldo de compras está no servidor com este ID (cópias antigas não o têm). */
+  userId?: string;
 }
 
 const BACKUP_VERSION = '1.0';
@@ -31,6 +37,7 @@ export const BackupService = {
         carts: carts || '[]',
         comparisons: comparisons || '[]',
         hasSeenOnboarding: hasSeenOnboarding,
+        userId: await UserService.getUserId(),
       };
 
       // Criar nome do arquivo
@@ -88,7 +95,7 @@ export const BackupService = {
   /**
    * Restaura dados de um backup
    */
-  async restoreBackup(): Promise<{ success: boolean; error?: string }> {
+  async restoreBackup(): Promise<{ success: boolean; error?: string; idRestored?: boolean }> {
     try {
       // Seleccionar arquivo
       const result = await DocumentPicker.getDocumentAsync({
@@ -124,7 +131,17 @@ export const BackupService = {
         await AsyncStorage.setItem('@confere:hasSeenOnboarding', backupData.hasSeenOnboarding);
       }
 
-      return { success: true };
+      // O ID da cópia traz o saldo de compras (que está no servidor com esse ID)
+      let idRestored = false;
+      if (typeof backupData.userId === 'string' && backupData.userId !== (await UserService.getUserId())) {
+        idRestored = await UserService.adoptUserId(backupData.userId);
+        if (idRestored) {
+          await PremiumService.resetForNewUser();
+          void syncWebPush();
+        }
+      }
+
+      return { success: true, idRestored };
     } catch (error) {
       console.error('Erro ao restaurar backup:', error);
       return { success: false, error: 'Erro ao ler arquivo de backup' };

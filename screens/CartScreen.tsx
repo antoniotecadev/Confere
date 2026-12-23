@@ -28,10 +28,10 @@ import type { Theme } from '@/constants/theme';
 import { newItemId, totalOf, UNDO_MS, useCartActions } from '@/hooks/use-cart-actions';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { useVoiceInput } from '@/hooks/use-voice-input';
-import { PremiumService } from '@/services/PremiumService';
+import { useAccess } from '@/hooks/use-access';
 import type { CartItem } from '@/utils/carts-storage';
-import { formatShortDate } from '@/utils/date';
-import { requireEditAccess } from '@/utils/paywall';
+import { formatShortDate, formatTime } from '@/utils/date';
+import { isPurchaseClosed, purchaseClosesAt, requireCartEdit, requireNewPurchase } from '@/utils/purchase';
 import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
 import { addProductRoute, checkCartRoute, ROUTES } from '@/utils/routes';
 import { getSupermarketLogo } from '@/utils/supermarkets';
@@ -39,6 +39,13 @@ import { showToast } from '@/utils/toast';
 
 const QUICK_PRICES = [100, 200, 300, 500, 1000, 1500, 2000, 2500, 3000, 5000];
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** "hoje às 18:40", "ontem às 09:05", "18 dez às 20:00". */
+function closedLabel(at: number | null): string {
+  if (!at) return 'há mais de um dia';
+  const day = formatShortDate(at);
+  return `${day === 'Hoje' || day === 'Ontem' ? day.toLowerCase() : `a ${day}`} às ${formatTime(at)}`;
+}
 
 interface EditDraft {
   item: CartItem;
@@ -60,6 +67,9 @@ export default function CartScreen() {
   const { cart, persist, removeItem: removeFromCart, restoreItem } = cartActions;
   const smartRef = useRef<SmartModeHandle>(null);
   const items = cart?.items ?? [];
+  const access = useAccess();
+  const closed = cart ? isPurchaseClosed(cart, access) : false;
+  const requireEditAccess = () => requireCartEdit(cart);
 
   // Adição rápida
   const [quickName, setQuickName] = useState('');
@@ -112,11 +122,13 @@ export default function CartScreen() {
     }
     if (!(await requireEditAccess())) return;
     const product: CartItem = { id: newItemId(), name, price: parsePrice(quickPrice) || 0, quantity: 1 };
-    await persist([...items, product]);
+    const saved = await persist([...items, product]);
+    if (saved === 'blocked') return;
     setQuickName('');
     setQuickPrice('');
     setQuickField('name');
-    showToast(`${name} adicionado`, { tone: 'success' });
+    // Ao começar a compra já aparece o aviso do saldo
+    if (saved === 'ok') showToast(`${name} adicionado`, { tone: 'success' });
   };
 
   const changeQuantity = async (item: CartItem, delta: number) => {
@@ -181,8 +193,9 @@ export default function CartScreen() {
 
   // Abre tudo no mesmo toque (o iPhone só liga microfone, som e voz com um gesto)
   const openSmartMode = () => {
-    const access = PremiumService.peekAccess();
-    if (access?.canEdit) {
+    const editable =
+      !!cart && !closed && (access?.mode === 'unlimited' || items.length > 0 || cart.chargedAt !== undefined || !!access?.canStart);
+    if (editable) {
       smartRef.current?.open();
       return;
     }
@@ -221,9 +234,31 @@ export default function CartScreen() {
 
   const listHeader = (
     <View style={styles.headerContent}>
-      {quickVoice.available ? <SmartModeButton onPress={openSmartMode} /> : null}
+      {closed ? (
+        <View style={styles.closedNotice}>
+          <Ionicons name="lock-closed-outline" size={22} color={theme.colors.primary} />
+          <View style={styles.flex}>
+            <Text style={styles.closedTitle}>Compra fechada</Text>
+            <Text style={styles.noticeText}>
+              Fechou {closedLabel(purchaseClosesAt(cart))}, 24 horas depois do 1.º produto. Fica no histórico: podes
+              ver, conferir e partilhar.
+            </Text>
+            <Button
+              title="Nova compra"
+              icon="add"
+              size="small"
+              block={false}
+              onPress={() => void requireNewPurchase().then((ok) => ok && router.push(ROUTES.newCart))}
+              style={styles.closedButton}
+            />
+          </View>
+        </View>
+      ) : null}
+
+      {!closed && quickVoice.available ? <SmartModeButton onPress={openSmartMode} /> : null}
 
       {/* Adição rápida: o mais usado no supermercado, sempre à mão */}
+      {!closed ? (
       <Card>
         <TextField
           placeholder="Produto (ex.: Arroz)"
@@ -264,6 +299,7 @@ export default function CartScreen() {
           onPress={addWithDetails}
         />
       </Card>
+      ) : null}
 
       {cart.dailyBudget ? <DailyBudget total={total} budget={cart.dailyBudget} /> : null}
 
@@ -621,6 +657,16 @@ const makeStyles = (t: Theme) =>
       backgroundColor: t.colors.warningSoft,
     },
     noticeText: { ...t.type.footnote, flex: 1, color: t.colors.text },
+    closedNotice: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: t.space.sm,
+      padding: t.space.md,
+      borderRadius: t.radius.lg,
+      backgroundColor: t.colors.primarySoft,
+    },
+    closedTitle: { ...t.type.bodyStrong, color: t.colors.text, marginBottom: 2 },
+    closedButton: { alignSelf: 'flex-start', marginTop: t.space.sm },
     row: {
       flexDirection: 'row',
       alignItems: 'center',

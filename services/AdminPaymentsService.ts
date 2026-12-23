@@ -3,7 +3,8 @@
  *
  * Operações do painel admin sobre pagamentos:
  * - Paginação cursor-based em payments_index (Firebase RTDB)
- * - Aprovar → activa Premium + actualiza ambos os nós + audit log
+ * - Aprovar → carrega as compras no saldo (ou, nos pagamentos antigos por período, activa o plano)
+ *   + actualiza ambos os nós + audit log; "Aprovar com ajuste" carrega outro número de compras
  * - Rejeitar → actualiza ambos os nós + audit log
  * - Subscrição em tempo real apenas para a 1.ª página
  */
@@ -13,12 +14,15 @@ import { AuditLogService } from '@/services/AuditLogService';
 import { sendPushNotification } from '@/services/NotificationService';
 import { notifyUserViaServer } from '@/services/WebPush';
 import { ROUTES } from '@/utils/routes';
+import { FREE_PURCHASES, PRICE_PER_PURCHASE, purchasesLabel } from '@/constants/credits';
 import { PLANS } from '@/constants/plans';
+import { formatKz } from '@/utils/price';
 import { withTimeout } from '@/services/network';
 import {
   endBefore,
   equalTo,
   get,
+  increment,
   limitToLast,
   onValue,
   orderByChild,
@@ -49,6 +53,12 @@ async function notifyUser(userId: string, title: string, body: string, expoToken
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** "Carregámos 15 compras. Pediste 20, mas o pagamento recebido foi de 1 500 Kz." */
+export function creditAdjustmentText(credited: number, requested: number, amountReceived?: number, note?: string): string {
+  const received = amountReceived !== undefined ? `, mas o pagamento recebido foi de ${formatKz(amountReceived)}` : '';
+  return `Carregámos ${purchasesLabel(credited)}. Pediste ${requested}${received}.${note ? ` ${note}` : ''}`;
+}
+
 /** { a: 1 } com prefixo "x/y" → { "x/y/a": 1 }, para gravar vários sítios de uma só vez. */
 function prefixed(path: string, values: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => [`${path}/${key}`, value]));
@@ -66,6 +76,10 @@ function toPayment(id: string, p: any): AdminPayment {
     id,
     userId:       p.userId       ?? '',
     amount:       p.amount       ?? 0,
+    compras:      typeof p.compras === 'number' ? p.compras : null,
+    creditedCompras: typeof p.creditedCompras === 'number' ? p.creditedCompras : undefined,
+    amountReceived:  typeof p.amountReceived === 'number' ? p.amountReceived : undefined,
+    adjustNote:   p.adjustNote,
     durationDays: p.durationDays ?? 30,
     receiptUri:   p.receiptUri   ?? '',
     status:       p.status       ?? 'pending',
@@ -84,6 +98,14 @@ export interface AdminPayment {
   /** userId do utilizador que enviou */
   userId: string;
   amount: number;
+  /** Compras pedidas (carregamentos); null nos pagamentos antigos por período. */
+  compras: number | null;
+  /** Compras carregadas ao aprovar (diferente de `compras` quando houve ajuste). */
+  creditedCompras?: number;
+  /** Valor que o admin confirmou ter recebido, quando ajustou. */
+  amountReceived?: number;
+  adjustNote?: string;
+  /** Só nos pagamentos antigos por período. */
   durationDays: number;
   receiptUri: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -130,20 +152,7 @@ class AdminPaymentsServiceClass {
 
         const result: AdminPayment[] = [];
         snapshot.forEach((child) => {
-          const p = child.val();
-          result.push({
-            id:           child.key!,
-            userId:       p.userId       ?? '',
-            amount:       p.amount       ?? 0,
-            durationDays: p.durationDays ?? 30,
-            receiptUri:   p.receiptUri   ?? '',
-            status:       p.status       ?? 'pending',
-            createdAt:    p.createdAt    ?? 0,
-            reviewedAt:   p.reviewedAt,
-            reviewedBy:   p.reviewedBy,
-            rejectReason: p.rejectReason,
-            deviceInfo:   p.deviceInfo,
-          });
+          result.push(toPayment(child.key!, child.val()));
         });
 
         // Mais recente primeiro
@@ -184,20 +193,7 @@ class AdminPaymentsServiceClass {
 
       const result: AdminPayment[] = [];
       snapshot.forEach((child) => {
-        const p = child.val();
-        result.push({
-          id:           child.key!,
-          userId:       p.userId       ?? '',
-          amount:       p.amount       ?? 0,
-          durationDays: p.durationDays ?? 30,
-          receiptUri:   p.receiptUri   ?? '',
-          status:       p.status       ?? 'pending',
-          createdAt:    p.createdAt    ?? 0,
-          reviewedAt:   p.reviewedAt,
-          reviewedBy:   p.reviewedBy,
-          rejectReason: p.rejectReason,
-          deviceInfo:   p.deviceInfo,
-        });
+        result.push(toPayment(child.key!, child.val()));
       });
 
       result.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
@@ -245,13 +241,19 @@ class AdminPaymentsServiceClass {
   }
 
   /**
-   * Aprova um pagamento: confirma que ainda está pendente e grava tudo de uma vez
-   * (pagamento, índice e Premium do utilizador). Se a gravação falhar, nada fica a meio.
+   * Aprova um pagamento: confirma que ainda está pendente e grava tudo de uma vez (pagamento,
+   * índice e saldo do utilizador). Se a gravação falhar, nada fica a meio.
+   *
+   * Carregamentos: soma as compras ao saldo com `increment` (se o telemóvel gastar uma compra ao
+   * mesmo tempo, nenhuma escrita apaga a outra). Com `adjust`, carrega outro número de compras
+   * (ex.: o valor recebido foi menor) e o utilizador é avisado do ajuste.
+   * Pagamentos antigos por período: activa o plano como antes.
    */
   async approvePayment(
     payment: AdminPayment,
     adminEmail: string,
-    adminUid: string
+    adminUid: string,
+    adjust?: { compras: number; amountReceived: number; note?: string }
   ): Promise<ApproveResult> {
     try {
       const { userId, id: paymentId, durationDays, amount } = payment;
@@ -271,11 +273,61 @@ class AdminPaymentsServiceClass {
       if (current.status !== 'pending') {
         return { success: false, message: `Este pagamento já foi ${current.status === 'approved' ? 'aprovado' : 'recusado'}.` };
       }
-
-      const now = Date.now();
       const user = userSnap.val();
+      const pushToken = user?.pushToken ?? current.pushToken;
+      const requested: number | null = typeof current.compras === 'number' ? current.compras : null;
+
+      if (requested !== null) {
+        const credited = adjust ? Math.round(adjust.compras) : requested;
+        if (!(credited >= 1)) return { success: false, message: 'Escolhe pelo menos 1 compra.' };
+        const adjusted = credited !== requested;
+        const note = adjust?.note?.trim().slice(0, 200) || undefined;
+        const review: Record<string, unknown> = {
+          status: 'approved',
+          reviewedAt: serverTimestamp(),
+          reviewedBy: adminEmail,
+          creditedCompras: credited,
+          ...(adjust ? { amountReceived: Math.round(adjust.amountReceived) } : null),
+          ...(note ? { adjustNote: note } : null),
+        };
+        const before: number = typeof user?.remaining === 'number' ? user.remaining : FREE_PURCHASES;
+        const changes: Record<string, unknown> = {
+          ...prefixed(`payments/${userId}/${paymentId}`, review),
+          // Saldo ainda por criar: começa nas compras grátis
+          [`users/${userId}/remaining`]: typeof user?.remaining === 'number' ? increment(credited) : FREE_PURCHASES + credited,
+          [`users/${userId}/updatedAt`]: serverTimestamp(),
+          [`users/${userId}/status`]: user?.status ?? 'credits',
+        };
+        if (indexSnap.exists()) Object.assign(changes, prefixed(`payments_index/${paymentId}`, review));
+        await withTimeout(update(ref(database), changes), TIMEOUT_MS, 'aprovar pagamento');
+
+        await AuditLogService.log({
+          action: 'payment_approve',
+          adminEmail,
+          adminUid,
+          targetUserId: userId,
+          details: {
+            paymentId,
+            amount,
+            compras: requested,
+            creditedCompras: credited,
+            ...(adjust ? { amountReceived: Math.round(adjust.amountReceived), adjusted } : null),
+            ...(note ? { note } : null),
+            remainingBefore: before,
+          },
+        });
+
+        const body = adjusted
+          ? creditAdjustmentText(credited, requested, adjust?.amountReceived, note)
+          : `Carregámos ${purchasesLabel(credited)}. Tens agora ${purchasesLabel(before + credited)}. Boas compras!`;
+        await notifyUser(userId, 'Compras carregadas', body, pushToken);
+        return { success: true };
+      }
+
+      // ── Pagamento antigo por período ───────────────────────────────────────
+      const now = Date.now();
       const currentExpiry: number = user?.expiresAt ?? 0;
-      // Se já tem Premium válido, estende a partir da expiração actual
+      // Se já tem um plano válido, estende a partir da expiração actual
       const baseTime = currentExpiry > now ? currentExpiry : now;
       const newExpiresAt = baseTime + durationDays * DAY_MS;
       const expiryLabel = new Date(newExpiresAt).toLocaleDateString('pt-AO');
@@ -311,13 +363,12 @@ class AdminPaymentsServiceClass {
         },
       });
 
-      // Notificar o utilizador (token do perfil, ou o que veio com o pagamento)
       const duration = this.formatDuration(durationDays);
       await notifyUser(
         userId,
-        'Premium activado',
-        `O teu pagamento de ${amount.toLocaleString('pt-AO')} Kz foi aprovado. O teu plano de ${duration} está activo até ${expiryLabel}.`,
-        user?.pushToken ?? current.pushToken
+        'Plano activado',
+        `O teu pagamento de ${formatKz(amount)} foi aprovado. O teu plano de ${duration} está activo até ${expiryLabel}.`,
+        pushToken
       );
 
       return { success: true };
@@ -375,7 +426,7 @@ class AdminPaymentsServiceClass {
       await notifyUser(
         userId,
         'Pagamento recusado',
-        `O teu comprovativo não foi aceite. Motivo: ${reason}. Envia um novo comprovativo válido para activar o Premium.`,
+        `O teu comprovativo não foi aceite. Motivo: ${reason}. Podes enviar um novo pedido com um comprovativo válido.`,
         userSnap.val()?.pushToken ?? current.pushToken
       );
 
@@ -386,7 +437,12 @@ class AdminPaymentsServiceClass {
     }
   }
 
-  /** O valor e a duração correspondem a um plano actual? (Pagamentos antigos podem ter preços antigos.) */
+  /** Compras que correspondem a um valor recebido (100 Kz cada, arredondado para baixo). */
+  comprasFor(amountReceived: number): number {
+    return Math.floor(amountReceived / PRICE_PER_PURCHASE);
+  }
+
+  /** O valor e a duração correspondem a um plano antigo? (Pagamentos antigos podem ter preços antigos.) */
   matchingPlan(payment: Pick<AdminPayment, 'amount' | 'durationDays'>) {
     return PLANS.find((plan) => plan.durationDays === payment.durationDays && plan.price === payment.amount) ?? null;
   }

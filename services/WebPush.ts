@@ -1,5 +1,6 @@
 /**
- * Notificações na versão web (PWA): lembretes dos dias de compras e avisos do Premium.
+ * Notificações na versão web (PWA): lembretes dos dias de compras e avisos dos carregamentos
+ * (e, no painel admin, o aviso de cada pagamento novo).
  *
  * O browser não agenda notificações; quem as envia é o Worker em workers/push (Cloudflare).
  * Aqui o telemóvel pede autorização, cria a subscrição Web Push e entrega-a ao Worker.
@@ -95,6 +96,19 @@ async function register(subscription: PushSubscription): Promise<void> {
   await AsyncStorage.setItem(SYNC_KEY, JSON.stringify({ at: Date.now(), userId })).catch(() => {});
 }
 
+/** A subscrição deste browser; cria-a se ainda não existir (com a autorização já dada). */
+async function obtainSubscription(): Promise<PushSubscription> {
+  const existing = await currentSubscription();
+  if (existing) return existing;
+  const registration = await navigator.serviceWorker.ready;
+  return withTimeout(
+    registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC_KEY) }),
+    // O primeiro registo no serviço de push do browser pode demorar (rede lenta)
+    45_000,
+    'subscrever'
+  );
+}
+
 export async function getWebPushState(): Promise<WebPushState> {
   if (Platform.OS !== 'web' || !PUSH_SERVER_URL || typeof window === 'undefined') return 'unavailable';
   // No iPhone o Web Push só existe na app instalada (iOS 16.4 ou mais recente)
@@ -128,17 +142,7 @@ export async function enableWebPush(): Promise<{ ok: boolean; message?: string }
   }
   if (!(await isOnline())) return { ok: false, message: `${NO_INTERNET} Depois tenta outra vez.` };
   try {
-    let subscription = await currentSubscription();
-    if (!subscription) {
-      const registration = await navigator.serviceWorker.ready;
-      subscription = await withTimeout(
-        registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(VAPID_PUBLIC_KEY) }),
-        // O primeiro registo no serviço de push do browser pode demorar (rede lenta)
-        45_000,
-        'subscrever'
-      );
-    }
-    await register(subscription);
+    await register(await obtainSubscription());
     emit();
     return { ok: true };
   } catch (error) {
@@ -202,4 +206,58 @@ export async function notifyUserViaServer(
     console.warn('[WebPush] /notify falhou:', error);
     return false;
   }
+}
+
+// ── Painel admin: aviso de cada pagamento novo ─────────────────────────────
+
+const ADMIN_ALERTS_KEY = '@confere_admin_payment_alerts';
+
+/** Este browser recebe o aviso "Novo pagamento"? */
+export async function getAdminAlertsState(): Promise<'unavailable' | 'denied' | 'off' | 'on'> {
+  if (!supported()) return 'unavailable';
+  if (Notification.permission === 'denied') return 'denied';
+  if (Notification.permission !== 'granted') return 'off';
+  const saved = await AsyncStorage.getItem(ADMIN_ALERTS_KEY).catch(() => null);
+  if (!saved) return 'off';
+  try {
+    return (await currentSubscription())?.endpoint === saved ? 'on' : 'off';
+  } catch {
+    return 'off';
+  }
+}
+
+/**
+ * Liga o aviso de pagamentos novos neste browser (a conta tem de ser admin; o servidor confirma).
+ * Chamar directamente de um toque: o pedido de autorização vem primeiro, só depois o token.
+ */
+export async function enableAdminAlerts(getIdToken: () => Promise<string | null>): Promise<{ ok: boolean; message?: string }> {
+  if (!supported()) return { ok: false, message: 'Este browser não recebe notificações.' };
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') {
+    return { ok: false, message: permission === 'denied' ? 'As notificações estão bloqueadas neste browser.' : 'Não autorizaste as notificações.' };
+  }
+  try {
+    const token = await getIdToken();
+    if (!token) return { ok: false, message: 'Sessão expirada. Entra de novo.' };
+    const subscription = await obtainSubscription();
+    const response = await post('/admin/subscribe', { subscription: subscription.toJSON() }, token);
+    if (!response.ok) {
+      return { ok: false, message: response.status === 403 ? 'Esta conta não é administradora.' : 'O servidor recusou. Tenta outra vez.' };
+    }
+    await AsyncStorage.setItem(ADMIN_ALERTS_KEY, subscription.endpoint).catch(() => {});
+    return { ok: true };
+  } catch (error) {
+    console.warn('[WebPush] Aviso de pagamentos:', error);
+    return { ok: false, message: 'Não foi possível ligar. Confirma se tens internet e tenta outra vez.' };
+  }
+}
+
+export async function disableAdminAlerts(getIdToken: () => Promise<string | null>): Promise<void> {
+  if (!supported()) return;
+  const endpoint = await AsyncStorage.getItem(ADMIN_ALERTS_KEY).catch(() => null);
+  if (endpoint) {
+    const token = await getIdToken().catch(() => null);
+    if (token) await post('/admin/unsubscribe', { endpoint }, token).catch(() => {});
+  }
+  await AsyncStorage.removeItem(ADMIN_ALERTS_KEY).catch(() => {});
 }
