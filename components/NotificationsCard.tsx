@@ -58,7 +58,7 @@ export function NotificationsCard() {
       <Pressable
         onPress={enable}
         accessibilityRole="button"
-        accessibilityLabel="Ligar as notificações: lembretes dos dias de compras e avisos do Premium"
+        accessibilityLabel="Ligar as notificações: lembretes dos dias de compras e avisos dos carregamentos"
         style={({ pressed }) => [styles.main, pressed && styles.pressed]}
       >
         <View style={styles.icon}>
@@ -70,7 +70,7 @@ export function NotificationsCard() {
         </View>
         <View style={styles.texts}>
           <Text style={styles.title}>Liga as notificações</Text>
-          <Text style={styles.body}>Lembramos-te dos dias de compras e avisamos quando o Premium ficar activo.</Text>
+          <Text style={styles.body}>Lembramos-te dos dias de compras e avisamos quando as compras forem carregadas.</Text>
         </View>
         <Ionicons name="chevron-forward" size={20} color={theme.colors.primary} />
       </Pressable>

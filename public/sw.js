@@ -133,7 +133,7 @@ self.addEventListener('fetch', (event) => {
 });
 
 /* ── Notificações (Web Push) ─────────────────────────────────────────────────
- * Enviadas pelo Worker em workers/push: lembretes dos dias de compras e avisos do Premium.
+ * Enviadas pelo Worker em workers/push: lembretes dos dias de compras e avisos dos carregamentos.
  * A mensagem chega cifrada e o browser decifra-a; aqui só se mostra.
  */
 self.addEventListener('push', (event) => {

@@ -13,8 +13,8 @@ import { showToast } from '@/utils/toast';
 
 // `value` é o que fica guardado e aparece no painel de administração: não mudar
 const SUBJECTS = [
-  { value: '🔄 Transferir Premium', label: 'Mudei de telemóvel' },
-  { value: '💎 Dúvida sobre Premium', label: 'Dúvida sobre o Premium' },
+  { value: '🔄 Transferir Premium', label: 'Mudei de telemóvel ou perdi as compras' },
+  { value: '💎 Dúvida sobre Premium', label: 'Dúvida sobre as compras' },
   { value: '💳 Problema com Pagamento', label: 'Problema com o pagamento' },
   { value: '🐛 Reportar Bug', label: 'Algo não funciona' },
   { value: '💡 Sugestão', label: 'Sugestão' },
