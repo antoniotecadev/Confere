@@ -16,10 +16,17 @@ export function AccessBanner({ style }: { style?: StyleProp<ViewStyle> }) {
   const access = useAccess();
   const theme = useTheme();
   const styles = useThemedStyles(makeStyles);
-  if (!access || access.mode === 'unlimited') return null;
+  if (!access || (access.mode === 'unlimited' && !access.suspended)) return null;
 
-  const { remaining, pendingPayment } = access;
-  const content = pendingPayment
+  const { remaining, pendingPayment, suspended } = access;
+  const content = suspended
+    ? {
+        icon: 'ban-outline' as const,
+        title: 'Conta suspensa',
+        body: suspended.reason ? `Motivo: ${suspended.reason}` : 'Fala connosco para saberes mais.',
+        tone: 'warning' as const,
+      }
+    : pendingPayment
     ? {
         icon: 'time-outline' as const,
         title: `Carregamento em validação${remaining > 0 ? ` · tens ${purchasesLabel(remaining)}` : ''}`,

@@ -11,6 +11,10 @@
  *    mostrado é o do servidor menos as que faltam enviar, por isso funciona sem rede.
  *
  * Quem pagou o antigo plano por período mantém o acesso ilimitado até à data de fim.
+ *
+ * Proteção: o admin pode suspender uma conta (com motivo), e a suspensão fica guardada no
+ * telemóvel (vale sem internet). As contas de tempo usam a hora do servidor (utils/clock.ts).
+ * A app grava `lastSeenAt` no máximo de hora a hora, para o painel saber quando foi vista.
  */
 import { AppState, Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
@@ -19,6 +23,7 @@ import { get, increment, push, ref, serverTimestamp, set, update } from 'firebas
 import { database } from '@/config/firebaseConfig';
 import { FREE_PURCHASES, MAX_PURCHASES, MIN_PURCHASES, priceOf } from '@/constants/credits';
 import { isOnline, withTimeout } from '@/services/network';
+import { loadClock, setServerOffset, trustedNow } from '@/utils/clock';
 import * as SecureStore from '@/services/secure-storage';
 import { getExpoPushToken } from './NotificationService';
 import { UserService } from './UserService';
@@ -32,6 +37,11 @@ const FIREBASE_TIMEOUT_MS = 8000;
 const MIN_SYNC_GAP_MS = 60 * 1000;
 /** Com a app aberta, volta a verificar de tempos a tempos. */
 const SYNC_EVERY_MS = 30 * 60 * 1000;
+/** "Última vez visto": no máximo uma escrita por hora. */
+const SEEN_EVERY_MS = 60 * 60 * 1000;
+const LAST_SEEN_KEY = 'confere_last_seen_write';
+/** setTimeout não aceita mais do que ~24,8 dias. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export interface PaymentInfo {
   id: string;
@@ -57,7 +67,14 @@ export interface PremiumStatus {
   /** Antigo plano por período: acesso ilimitado até esta data. */
   unlimitedUntil: number | null;
   lastPayment: PaymentInfo | null;
+  /** Conta suspensa pelo admin (com motivo). */
+  suspended: Suspension | null;
   lastSync: number;
+}
+
+export interface Suspension {
+  reason: string;
+  at: number | null;
 }
 
 export type AccessMode = 'unlimited' | 'credits';
@@ -68,6 +85,8 @@ export interface Access {
   remaining: number;
   /** Pode começar uma compra nova (pôr o 1.º produto num carrinho novo). */
   canStart: boolean;
+  /** Suspensa: não cria nem edita carrinhos (continua a ver tudo). */
+  suspended: Suspension | null;
   unlimitedUntil: number | null;
   lastPayment: PaymentInfo | null;
   /** O último pagamento, se ainda estiver à espera de validação. */
@@ -95,7 +114,7 @@ export interface UsageEntry {
   local: boolean;
 }
 
-const EMPTY_STATUS: PremiumStatus = { remaining: null, unlimitedUntil: null, lastPayment: null, lastSync: 0 };
+const EMPTY_STATUS: PremiumStatus = { remaining: null, unlimitedUntil: null, lastPayment: null, suspended: null, lastSync: 0 };
 
 function toPayment(id: string, p: Record<string, any>): PaymentInfo {
   return {
@@ -137,6 +156,7 @@ class PremiumServiceClass {
   private flushing: Promise<void> | null = null;
   private lastRefreshAt = 0;
   private autoSyncStarted = false;
+  private expiryTimer: ReturnType<typeof setTimeout> | null = null;
   private charging = new Map<string, Promise<{ ok: boolean; access: Access }>>();
 
   // ── Acesso ────────────────────────────────────────────────────────────────
@@ -156,10 +176,17 @@ class PremiumServiceClass {
   private setAccess(access: Access) {
     this.access = access;
     this.listeners.forEach((listener) => listener());
+    // O plano antigo acaba mesmo com a app aberta e sem internet
+    if (this.expiryTimer) clearTimeout(this.expiryTimer);
+    this.expiryTimer = null;
+    if (access.unlimitedUntil) {
+      const wait = Math.min(MAX_TIMER_MS, Math.max(1000, access.unlimitedUntil - trustedNow() + 1000));
+      this.expiryTimer = setTimeout(() => void this.getAccess({ refresh: false }), wait);
+    }
   }
 
   private compute(status: PremiumStatus, pending: PendingUsage[]): Access {
-    const now = Date.now();
+    const now = trustedNow();
     const unlimitedUntil = status.unlimitedUntil && status.unlimitedUntil > now ? status.unlimitedUntil : null;
     const spentOffline = pending.filter((usage) => !usage.unlimited).length;
     const remaining = Math.max(0, (status.remaining ?? FREE_PURCHASES) - spentOffline);
@@ -167,7 +194,8 @@ class PremiumServiceClass {
     return {
       mode,
       remaining,
-      canStart: mode === 'unlimited' || remaining > 0,
+      canStart: !status.suspended && (mode === 'unlimited' || remaining > 0),
+      suspended: status.suspended,
       unlimitedUntil,
       lastPayment: status.lastPayment,
       pendingPayment: status.lastPayment?.status === 'pending' ? status.lastPayment : null,
@@ -194,6 +222,7 @@ class PremiumServiceClass {
    * `refresh`, acerta com o servidor (envia as compras gastas e lê o saldo), com limite de tempo.
    */
   async getAccess({ refresh = true }: { refresh?: boolean } = {}): Promise<Access> {
+    await loadClock();
     const local = this.compute(await this.localStatus(), await this.pendingUsage());
     this.setAccess(local);
     if (!refresh) return local;
@@ -212,6 +241,7 @@ class PremiumServiceClass {
         const status = await withTimeout(this.fetchStatus(), FIREBASE_TIMEOUT_MS, 'saldo de compras');
         await writeJson(STATUS_KEY, status);
         await withTimeout(this.flush(), FIREBASE_TIMEOUT_MS * 2, 'enviar compras gastas');
+        void this.markSeen();
       } catch (error) {
         console.warn('[Compras] Não foi possível confirmar no servidor; a usar os dados do telemóvel.', error);
       }
@@ -219,6 +249,30 @@ class PremiumServiceClass {
     const access = this.compute(await this.localStatus(), await this.pendingUsage());
     this.setAccess(access);
     return access;
+  }
+
+  /**
+   * Antes de uma compra nova: se a última resposta do servidor tiver mais de `maxAgeMs`, tenta
+   * confirmar (no máximo `waitMs`; sem resposta, decide com o que tem no telemóvel).
+   */
+  async refreshIfStale(maxAgeMs: number, waitMs: number): Promise<Access> {
+    const current = this.access ?? (await this.getAccess({ refresh: false }));
+    if (trustedNow() - current.lastSync < maxAgeMs || Date.now() - this.lastRefreshAt < MIN_SYNC_GAP_MS) return current;
+    if (!(await isOnline())) return current;
+    return Promise.race([this.getAccess(), new Promise<Access>((resolve) => setTimeout(() => resolve(this.access ?? current), waitMs))]);
+  }
+
+  /** "Última vez visto" (no máximo de hora a hora). Silencioso. */
+  private async markSeen(): Promise<void> {
+    try {
+      const last = Number(await SecureStore.getItemAsync(LAST_SEEN_KEY));
+      if (Date.now() - last < SEEN_EVERY_MS && last <= Date.now()) return;
+      const userId = await UserService.getUserId();
+      await set(ref(database, `users/${userId}/lastSeenAt`), serverTimestamp());
+      await SecureStore.setItemAsync(LAST_SEEN_KEY, String(Date.now()));
+    } catch (error) {
+      console.warn('[Compras] "Última vez visto" falhou:', error);
+    }
   }
 
   /**
@@ -259,11 +313,14 @@ class PremiumServiceClass {
   /** Lê o saldo e o último pagamento no servidor. */
   private async fetchStatus(): Promise<PremiumStatus> {
     const userId = await UserService.getUserId();
-    const [userSnap, paymentsSnap] = await Promise.all([
+    const [userSnap, paymentsSnap, offsetSnap] = await Promise.all([
       get(ref(database, `users/${userId}`)),
       get(ref(database, `payments/${userId}`)),
+      get(ref(database, '.info/serverTimeOffset')).catch(() => null),
     ]);
-    const now = Date.now();
+    // Hora do servidor: atrasar o relógio do telemóvel não reabre compras fechadas
+    if (typeof offsetSnap?.val() === 'number') setServerOffset(offsetSnap.val());
+    const now = trustedNow();
     const user = userSnap.val() ?? {};
     const payments = Object.entries((paymentsSnap.val() ?? {}) as Record<string, Record<string, any>>)
       .map(([id, p]) => toPayment(id, p))
@@ -276,6 +333,7 @@ class PremiumServiceClass {
       remaining: typeof user.remaining === 'number' ? user.remaining : null,
       unlimitedUntil,
       lastPayment: payments[0] ?? null,
+      suspended: user.suspended === true ? { reason: String(user.suspendReason ?? ''), at: typeof user.suspendedAt === 'number' ? user.suspendedAt : null } : null,
       lastSync: now,
     };
   }
@@ -298,7 +356,11 @@ class PremiumServiceClass {
       const value = (await get(remainingRef)).val();
       if (typeof value === 'number') return value;
       // As compras grátis: as regras só deixam criar o saldo uma vez, com este valor
-      await set(remainingRef, FREE_PURCHASES);
+      // (e a data em que o cliente apareceu, para o painel)
+      await update(ref(database), {
+        [`users/${userId}/remaining`]: FREE_PURCHASES,
+        [`users/${userId}/createdAt`]: serverTimestamp(),
+      }).catch(() => set(remainingRef, FREE_PURCHASES));
       return FREE_PURCHASES;
     };
 
@@ -319,6 +381,7 @@ class PremiumServiceClass {
               ...(!usage.unlimited && !pays ? { unpaid: true } : null),
             },
             ...(pays ? { [`users/${userId}/remaining`]: increment(-1) } : null),
+            [`users/${userId}/lastUsageAt`]: serverTimestamp(),
           });
         const pays = !usage.unlimited && remaining > 0;
         try {
@@ -359,7 +422,7 @@ class PremiumServiceClass {
     if (pending.some((usage) => usage.cartId === cartId)) return { ok: true, access: current };
     if (!current.canStart) return { ok: false, access: current };
 
-    const next = [...pending, { cartId, at: Date.now(), store, ...(current.mode === 'unlimited' ? { unlimited: true } : null) }];
+    const next = [...pending, { cartId, at: trustedNow(), store, ...(current.mode === 'unlimited' ? { unlimited: true } : null) }];
     await writeJson(PENDING_KEY, next);
     const access = this.compute(status, next);
     this.setAccess(access);

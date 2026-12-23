@@ -13,6 +13,7 @@ import { database } from '@/config/firebaseConfig';
 import { withTimeout } from '@/services/network';
 import { FREE_PURCHASES } from '@/constants/credits';
 import { get, increment, ref, serverTimestamp, update } from 'firebase/database';
+import { toClient, type ClientRow } from './AdminClientsService';
 import { AuditLogService } from './AuditLogService';
 
 /** Sem rede, o Firebase espera para sempre: ao fim disto desiste e avisa. */
@@ -27,6 +28,8 @@ export interface AdminUserData {
   updatedAt: number | null;
   /** Saldo de compras; null = ainda não abriu a app com internet (vai começar com as grátis). */
   remaining: number | null;
+  /** Carregadas, pago, visto, suspensão (o mesmo que a lista de clientes). */
+  client: ClientRow;
 }
 
 export interface AdminUserPayment {
@@ -68,6 +71,7 @@ export class AdminUsersService {
       paymentMethod: data.paymentMethod ?? null,
       updatedAt:     data.updatedAt ?? null,
       remaining:     typeof data.remaining === 'number' ? data.remaining : null,
+      client:        toClient(userId, data),
     };
   }
 

@@ -393,6 +393,15 @@ export default function PremiumScreen() {
           </View>
         ) : null}
 
+        {access?.suspended ? (
+          <View style={[styles.notice, { backgroundColor: theme.colors.dangerSoft }]}>
+            <Ionicons name="ban-outline" size={20} color={theme.colors.danger} />
+            <Text style={styles.noticeText}>
+              A tua conta está suspensa{access.suspended.reason ? `. Motivo: ${access.suspended.reason}` : ''}. Continuas a ver
+              os teus carrinhos, mas não podes criar nem editar. Fala connosco se achas que é engano.
+            </Text>
+          </View>
+        ) : null}
         {lastAdjustment ? (
           <View style={[styles.notice, { backgroundColor: theme.colors.primarySoft }]}>
             <Ionicons name="information-circle-outline" size={20} color={theme.colors.primary} />
@@ -620,7 +629,7 @@ export default function PremiumScreen() {
           icon="swap-horizontal-outline"
           title="Tens compras noutro sítio?"
           subtitle="Mudaste de telemóvel, limpaste os dados ou carregaste no Safari antes de instalar? Fala connosco com o ID antigo e passamos o saldo para este."
-          onPress={() => router.push(ROUTES.contact as Href)}
+          onPress={() => router.push(`${ROUTES.contact}?assunto=transferir` as Href)}
           divider
         />
         <ListItem

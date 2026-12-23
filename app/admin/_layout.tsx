@@ -96,7 +96,8 @@ export default function AdminLayout() {
       >
         <Stack.Screen name="login"    options={{ title: 'Admin — Acesso' }} />
         <Stack.Screen name="index"    options={{ title: 'Painel Admin' }} />
-        <Stack.Screen name="users"    options={{ title: 'Utilizadores' }} />
+        <Stack.Screen name="clients"  options={{ title: 'Clientes' }} />
+        <Stack.Screen name="users"    options={{ title: 'Ficha do cliente' }} />
         <Stack.Screen name="payments" options={{ title: 'Pagamentos' }} />
         <Stack.Screen name="messages" options={{ title: 'Mensagens' }} />
         <Stack.Screen name="audit"    options={{ title: 'Auditoria' }} />

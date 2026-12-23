@@ -27,12 +27,17 @@
     //   - Escrita: só admins. A app só pode:
     //       · criar o saldo uma vez, com as 3 compras grátis;
     //       · baixar o saldo de 1 em 1 (ao gastar uma compra), nunca abaixo de 0;
-    //       · criar trialStartedAt (versões antigas, uma vez).
+    //       · criar trialStartedAt (versões antigas, uma vez);
+    //       · gravar lastSeenAt / lastUsageAt (só com a hora do servidor) e createdAt (uma vez).
+    //   - A lista inteira (painel, filtros e indicadores): só admins.
+    //   - Suspender (suspended, suspendReason, suspendedAt), loaded e paid: só admins.
     "users": {
+      ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
+      ".indexOn": ["remaining", "status", "suspended", "lastSeenAt", "lastUsageAt", "createdAt", "expiresAt", "loaded"],
       "$userId": {
         ".read": true,
         ".write": "auth != null && root.child('admins').child(auth.uid).val() === true",
-        ".validate": "newData.hasChildren(['isPremium', 'status']) || newData.hasChildren(['status', 'updatedAt']) || newData.hasChildren(['trialStartedAt']) || newData.hasChildren(['remaining'])",
+        ".validate": "newData.hasChildren(['isPremium', 'status']) || newData.hasChildren(['status', 'updatedAt']) || newData.hasChildren(['trialStartedAt']) || newData.hasChildren(['remaining']) || newData.hasChildren(['lastSeenAt'])",
         "remaining": {
           ".read": true,
           ".write": "(!data.exists() && newData.val() === 3) || (data.exists() && newData.exists() && newData.val() === data.val() - 1)",
@@ -41,7 +46,20 @@
         "trialStartedAt": {
           ".read": true,
           ".write": "!data.exists() && newData.isNumber() && newData.val() <= now"
-        }
+        },
+        "lastSeenAt": {
+          ".write": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+        },
+        "lastUsageAt": {
+          ".write": "newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+        },
+        "createdAt": {
+          ".write": "!data.exists() && newData.isNumber() && newData.val() <= now && newData.val() >= now - 60000"
+        },
+        "suspended": { ".validate": "newData.isBoolean()" },
+        "suspendReason": { ".validate": "newData.isString() && newData.val().length <= 300" },
+        "loaded": { ".validate": "newData.isNumber() && newData.val() >= 0" },
+        "paid": { ".validate": "newData.isNumber() && newData.val() >= 0" }
       }
     },
 
@@ -103,7 +121,7 @@
     // depois de criado, ninguém edita nem apaga.
     "audit_logs": {
       ".read": "auth != null && root.child('admins').child(auth.uid).val() === true",
-      ".indexOn": ["clientTimestamp"],
+      ".indexOn": ["clientTimestamp", "targetUserId"],
       "$logId": {
         ".write": "!data.exists()",
         ".validate": "newData.hasChildren(['action', 'adminEmail', 'timestamp'])",

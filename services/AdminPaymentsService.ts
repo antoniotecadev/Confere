@@ -297,6 +297,9 @@ class AdminPaymentsServiceClass {
           [`users/${userId}/remaining`]: typeof user?.remaining === 'number' ? increment(credited) : FREE_PURCHASES + credited,
           [`users/${userId}/updatedAt`]: serverTimestamp(),
           [`users/${userId}/status`]: user?.status ?? 'credits',
+          // Totais para a lista de clientes no painel
+          [`users/${userId}/loaded`]: increment(credited),
+          [`users/${userId}/paid`]: increment(Math.round(adjust ? adjust.amountReceived : amount)),
         };
         if (indexSnap.exists()) Object.assign(changes, prefixed(`payments_index/${paymentId}`, review));
         await withTimeout(update(ref(database), changes), TIMEOUT_MS, 'aprovar pagamento');

@@ -1,7 +1,10 @@
 /**
- * Admin — gestão de utilizadores.
+ * Admin — ficha do cliente.
  *
- * - Pesquisa por ID de utilizador
+ * - Pesquisa por ID (ou abre directo com ?id=, a partir da lista de clientes)
+ * - Carregadas, usadas, pago; criado, visto e última compra
+ * - Suspender (com motivo) / reactivar
+ * - Compras usadas e o que os admins fizeram a este cliente
  * - Saldo de compras; ajustar à mão (somar ou tirar, com motivo)
  * - Transferir o saldo (e o plano antigo) para outro telefone (o ID novo do cliente)
  * - Antigo plano por período: data de fim, dias restantes; activar / estender / desactivar
@@ -13,8 +16,11 @@ import {
   AdminUserPayment,
   AdminUsersService,
 } from '@/services/AdminUsersService';
+import { toClient } from '@/services/AdminClientsService';
+import { AdminClientsService, ago, type AuditRow, type UsageRow } from '@/services/AdminClientsService';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import React, { useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Keyboard, StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -33,12 +39,35 @@ import { FREE_PURCHASES, purchasesLabel } from '@/constants/credits';
 import { PLANS } from '@/constants/plans';
 import type { Theme } from '@/constants/theme';
 import { useTheme, useThemedStyles } from '@/hooks/use-theme';
+import { formatShortDate, formatTime } from '@/utils/date';
 import { formatKz } from '@/utils/price';
 import { showToast } from '@/utils/toast';
 import { ADMIN_MAX_WIDTH, useAdmin } from './_layout';
+import { ACTION_META } from './audit';
 
 // Mesmos planos e preços do ecrã Premium (constants/plans.ts)
 const PLAN_OPTIONS = PLANS.map((plan) => ({ label: plan.label, days: plan.durationDays, price: plan.price }));
+
+const when = (at: number | null) => (at ? `${formatShortDate(at)}, ${formatTime(at)}` : '—');
+
+/** Resumo legível dos detalhes de um registo de auditoria. */
+function auditDetails(details: AuditRow['details']): string {
+  if (!details) return '';
+  if (typeof details === 'string') return details;
+  const d = details as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof d.delta === 'number') parts.push(d.delta > 0 ? `+${d.delta}` : String(d.delta));
+  const credited = typeof d.creditedCompras === 'number' ? d.creditedCompras : d.compras;
+  if (typeof credited === 'number') parts.push(purchasesLabel(credited));
+  if (typeof d.amount === 'number') parts.push(formatKz(d.amount));
+  if (typeof d.durationDays === 'number') parts.push(`${d.durationDays} dias`);
+  if (typeof d.moved === 'number' && d.moved) parts.push(purchasesLabel(d.moved));
+  if (typeof d.from === 'string') parts.push(`de ...${d.from.slice(-8)}`);
+  if (typeof d.to === 'string') parts.push(`para ...${d.to.slice(-8)}`);
+  if (typeof d.reason === 'string') parts.push(d.reason);
+  if (typeof d.note === 'string') parts.push(d.note);
+  return parts.join(' · ');
+}
 
 const PAYMENT_STATUS = {
   approved: { label: 'Aprovado', tone: 'success' },
@@ -51,8 +80,10 @@ export default function AdminUsersScreen() {
   const t = useTheme();
   const styles = useThemedStyles(makeStyles);
   const { adminUser } = useAdmin();
+  const params = useLocalSearchParams<{ id?: string }>();
+  const initialId = typeof params.id === 'string' ? params.id.trim() : '';
 
-  const [searchId, setSearchId] = useState('');
+  const [searchId, setSearchId] = useState(initialId);
   const [isSearching, setIsSearching] = useState(false);
   const [userData, setUserData] = useState<AdminUserData | null>(null);
   const [payments, setPayments] = useState<AdminUserPayment[]>([]);
@@ -72,6 +103,14 @@ export default function AdminUsersScreen() {
   const [transferModal, setTransferModal] = useState(false);
   const [transferTo, setTransferTo] = useState('');
 
+  // Suspensão
+  const [suspendModal, setSuspendModal] = useState(false);
+  const [suspendReason, setSuspendReason] = useState('');
+
+  // Compras usadas e histórico de admin (null = não foi possível ler)
+  const [usage, setUsage] = useState<UsageRow[] | null>([]);
+  const [audit, setAudit] = useState<AuditRow[] | null>([]);
+
   // ── Pesquisar utilizador ──────────────────────────────────────────────────
   const handleSearch = async (idToFind?: string) => {
     const id = (idToFind ?? searchId).trim();
@@ -81,6 +120,8 @@ export default function AdminUsersScreen() {
     setIsSearching(true);
     setUserData(null);
     setPayments([]);
+    setUsage([]);
+    setAudit([]);
     setNotFound(false);
 
     let user: AdminUserData | null;
@@ -108,9 +149,84 @@ export default function AdminUsersScreen() {
     }
 
     setUserData(
-      user ?? { userId: id, isPremium: false, status: null, expiresAt: null, paymentMethod: null, updatedAt: null, remaining: null }
+      user ?? {
+        userId: id,
+        isPremium: false,
+        status: null,
+        expiresAt: null,
+        paymentMethod: null,
+        updatedAt: null,
+        remaining: null,
+        client: toClient(id, {}),
+      }
     );
     setPayments(userPayments);
+
+    // Secundário: se falhar, a ficha mostra-se na mesma
+    const [usageResult, auditResult] = await Promise.allSettled([
+      AdminClientsService.usage(id),
+      AdminClientsService.audit(id),
+    ]);
+    setUsage(usageResult.status === 'fulfilled' ? usageResult.value : null);
+    setAudit(auditResult.status === 'fulfilled' ? auditResult.value : null);
+  };
+
+  // Aberta a partir da lista de clientes (?id=): pesquisa logo
+  const opened = useRef('');
+  useEffect(() => {
+    if (!initialId || opened.current === initialId) return;
+    opened.current = initialId;
+    void handleSearch(initialId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialId]);
+
+  // ── Suspender / reactivar ──────────────────────────────────────────────────
+  const handleSuspend = async () => {
+    if (!suspendReason.trim()) return;
+    Keyboard.dismiss();
+    setIsProcessing(true);
+    const result = await AdminClientsService.suspend(
+      searchId.trim(),
+      suspendReason,
+      adminUser?.email ?? 'unknown',
+      adminUser?.uid ?? 'unknown'
+    );
+    setIsProcessing(false);
+    if (!result.success) {
+      showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
+      return;
+    }
+    setSuspendModal(false);
+    setSuspendReason('');
+    showToast('Conta suspensa. O cliente vê o motivo da próxima vez que abrir a app com internet.', {
+      tone: 'success',
+      duration: 6000,
+    });
+    void handleSearch();
+  };
+
+  const handleReactivate = () => {
+    Alert.alert('Reactivar a conta?', `Utilizador: ...${searchId.trim().slice(-8)}\n\nO cliente volta a poder criar e editar compras.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Reactivar',
+        onPress: async () => {
+          setIsProcessing(true);
+          const result = await AdminClientsService.reactivate(
+            searchId.trim(),
+            adminUser?.email ?? 'unknown',
+            adminUser?.uid ?? 'unknown'
+          );
+          setIsProcessing(false);
+          if (!result.success) {
+            showToast(result.message ?? 'A operação falhou.', { tone: 'danger' });
+            return;
+          }
+          showToast('Conta reactivada', { tone: 'success' });
+          void handleSearch();
+        },
+      },
+    ]);
   };
 
   // ── Activar / estender Premium ─────────────────────────────────────────────
@@ -289,11 +405,18 @@ export default function AdminUsersScreen() {
     daysLeft === null ? t.colors.text : daysLeft > 7 ? t.colors.success : daysLeft > 0 ? t.colors.warning : t.colors.danger;
   const device = payments[0]?.deviceInfo;
   const balance = userData ? (userData.remaining ?? FREE_PURCHASES) : 0;
+  const client = userData?.client;
+  // Suspenso, mas a app ainda não ligou desde então (não viu o aviso)
+  const suspensionUnseen = !!(
+    client?.suspended &&
+    client.suspendedAt &&
+    (!client.lastSeenAt || client.lastSeenAt < client.suspendedAt)
+  );
 
   return (
     <Screen
       contentStyle={styles.content}
-      header={<AppHeader title="Utilizadores" back backFallback="/admin" />}
+      header={<AppHeader title="Ficha do cliente" back backFallback="/admin/clients" />}
     >
       {/* Pesquisa */}
       <Card>
@@ -334,12 +457,63 @@ export default function AdminUsersScreen() {
                 <Text style={styles.userId} numberOfLines={1} selectable>
                   {userData.userId}
                 </Text>
-                <Badge
-                  label={isPremiumActive ? 'Plano ilimitado activo' : `Saldo: ${purchasesLabel(balance)}`}
-                  tone={isPremiumActive ? 'success' : balance > 0 ? 'primary' : 'danger'}
-                />
+                <View style={styles.badges}>
+                  {client?.suspended ? <Badge label="Suspenso" tone="danger" /> : null}
+                  <Badge
+                    label={isPremiumActive ? 'Plano ilimitado activo' : `Saldo: ${purchasesLabel(balance)}`}
+                    tone={isPremiumActive ? 'success' : balance > 0 ? 'primary' : 'danger'}
+                  />
+                </View>
               </View>
             </View>
+
+            {client?.suspended ? (
+              <View style={styles.suspendBox}>
+                <Ionicons name="ban-outline" size={18} color={t.colors.danger} />
+                <View style={styles.suspendText}>
+                  <Text style={styles.suspendTitle}>Conta suspensa {client.suspendedAt ? ago(client.suspendedAt) : ''}</Text>
+                  {client.suspendReason ? <Text style={styles.suspendBody}>Motivo: {client.suspendReason}</Text> : null}
+                  {suspensionUnseen ? (
+                    <Text style={styles.suspendBody}>A app do cliente ainda não ligou desde então: ainda não viu a suspensão.</Text>
+                  ) : null}
+                </View>
+              </View>
+            ) : null}
+
+            {client ? (
+              <View style={styles.statsGrid}>
+                <View style={styles.statItem}>
+                  <Text style={styles.gridLabel}>Carregadas</Text>
+                  <Text style={styles.statValue}>{client.loaded}</Text>
+                  <Text style={styles.statHint}>+ {FREE_PURCHASES} grátis</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.gridLabel}>Usadas</Text>
+                  <Text style={styles.statValue}>{usage ? usage.length : '—'}</Text>
+                  <Text style={styles.statHint}>{client.lastUsageAt ? `última ${ago(client.lastUsageAt)}` : 'nenhuma'}</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.gridLabel}>Pago</Text>
+                  <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
+                    {formatKz(client.paid)}
+                  </Text>
+                  <Text style={styles.statHint}>no total</Text>
+                </View>
+              </View>
+            ) : null}
+
+            {client ? (
+              <>
+                <ListItem icon="sparkles-outline" title="Primeira vez" trailing={when(client.createdAt)} divider />
+                <ListItem
+                  icon="eye-outline"
+                  title="Visto pela última vez"
+                  subtitle={client.lastSeenAt ? ago(client.lastSeenAt) : undefined}
+                  trailing={when(client.lastSeenAt)}
+                  divider
+                />
+              </>
+            ) : null}
 
             <ListItem
               icon="wallet-outline"
@@ -383,6 +557,23 @@ export default function AdminUsersScreen() {
                 onPress={() => setCreditModal(true)}
                 disabled={isProcessing}
               />
+              {client?.suspended ? (
+                <Button
+                  title="Reactivar conta"
+                  icon="checkmark-circle-outline"
+                  variant="secondary"
+                  onPress={handleReactivate}
+                  disabled={isProcessing}
+                />
+              ) : (
+                <Button
+                  title="Suspender conta"
+                  icon="ban-outline"
+                  variant="dangerGhost"
+                  onPress={() => setSuspendModal(true)}
+                  disabled={isProcessing}
+                />
+              )}
               {isPremiumActive || (userData.remaining ?? 0) > 0 ? (
                 <Button
                   title="Transferir para outro telefone"
@@ -486,8 +677,92 @@ export default function AdminUsersScreen() {
           ) : (
             <EmptyState icon="receipt-outline" title="Sem pagamentos registados" />
           )}
+
+          {/* Compras usadas */}
+          <SectionHeader title={usage ? `Compras usadas (${usage.length})` : 'Compras usadas'} />
+          {usage === null ? (
+            <Text style={styles.muted}>Não foi possível ler as compras usadas.</Text>
+          ) : usage.length ? (
+            <Card padding="none">
+              {usage.slice(0, 30).map((item, index, list) => (
+                <ListItem
+                  key={item.cartId}
+                  icon="cart-outline"
+                  title={item.store || 'Sem supermercado'}
+                  subtitle={when(item.at)}
+                  trailing={
+                    item.unlimited ? (
+                      <Badge label="Plano" tone="success" />
+                    ) : item.unpaid ? (
+                      <Badge label="Sem saldo" tone="danger" />
+                    ) : undefined
+                  }
+                  chevron={false}
+                  divider={index < list.length - 1}
+                />
+              ))}
+            </Card>
+          ) : (
+            <Text style={styles.muted}>Ainda não usou nenhuma compra.</Text>
+          )}
+
+          {/* O que os admins fizeram */}
+          <SectionHeader title="Histórico de admin" />
+          {audit === null ? (
+            <Text style={styles.muted}>Não foi possível ler o histórico (confirma se as regras novas estão publicadas).</Text>
+          ) : audit.length ? (
+            <Card padding="none">
+              {audit.map((item, index) => {
+                const meta = ACTION_META[item.action as keyof typeof ACTION_META];
+                const details = auditDetails(item.details);
+                return (
+                  <ListItem
+                    key={item.id}
+                    icon={meta?.icon ?? 'document-text-outline'}
+                    title={meta?.label ?? item.action}
+                    subtitle={[when(item.at), item.adminEmail, details].filter(Boolean).join(' · ')}
+                    chevron={false}
+                    divider={index < audit.length - 1}
+                  />
+                );
+              })}
+            </Card>
+          ) : (
+            <Text style={styles.muted}>Nenhuma acção de admin sobre este cliente.</Text>
+          )}
         </>
       )}
+
+      {/* Suspender */}
+      <Sheet
+        visible={suspendModal}
+        onClose={() => setSuspendModal(false)}
+        title="Suspender conta"
+        subtitle="O cliente deixa de poder criar e editar compras e vê o motivo. O saldo fica guardado."
+        footer={
+          <>
+            <Button
+              title="Suspender"
+              icon="ban-outline"
+              variant="danger"
+              onPress={handleSuspend}
+              disabled={!suspendReason.trim()}
+              loading={isProcessing}
+            />
+            <Button title="Cancelar" variant="ghost" onPress={() => setSuspendModal(false)} />
+          </>
+        }
+      >
+        <TextField
+          label="Motivo"
+          placeholder="Ex.: comprovativo falso, partilha da conta"
+          value={suspendReason}
+          onChangeText={setSuspendReason}
+          helper="O cliente vê este texto. Fica também no registo de auditoria."
+          maxLength={300}
+          autoFocus
+        />
+      </Sheet>
 
       {/* Transferir para outro telefone */}
       <Sheet
@@ -614,6 +889,33 @@ const makeStyles = (t: Theme) =>
     content: { width: '100%', maxWidth: ADMIN_MAX_WIDTH, alignSelf: 'center' },
     transferRow: { paddingHorizontal: t.space.md, paddingTop: t.space.md, gap: t.space.sm },
     sheetBody: { gap: t.space.md },
+    badges: { flexDirection: 'row', flexWrap: 'wrap', gap: t.space.xs },
+    muted: { ...t.type.footnote, color: t.colors.textMuted, paddingHorizontal: t.space.xs },
+
+    suspendBox: {
+      flexDirection: 'row',
+      gap: t.space.sm,
+      margin: t.space.md,
+      marginBottom: 0,
+      padding: t.space.sm,
+      borderRadius: t.radius.sm,
+      backgroundColor: t.colors.dangerSoft,
+    },
+    suspendText: { flex: 1, gap: 2 },
+    suspendTitle: { ...t.type.footnote, fontWeight: '700', color: t.colors.danger },
+    suspendBody: { ...t.type.footnote, color: t.colors.text },
+
+    statsGrid: { flexDirection: 'row', padding: t.space.md, gap: t.space.sm },
+    statItem: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 2,
+      padding: t.space.sm,
+      borderRadius: t.radius.sm,
+      backgroundColor: t.colors.surfaceMuted,
+    },
+    statValue: { ...t.type.title, color: t.colors.text },
+    statHint: { ...t.type.caption, color: t.colors.textSubtle, textAlign: 'center' },
 
     userHeader: {
       flexDirection: 'row',

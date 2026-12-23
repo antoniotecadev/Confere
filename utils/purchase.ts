@@ -5,6 +5,7 @@
 import { LOW_BALANCE, PURCHASE_OPEN_MS, purchasesLabel } from '@/constants/credits';
 import { PremiumService, type Access } from '@/services/PremiumService';
 import type { Cart } from '@/utils/carts-storage';
+import { trustedNow } from '@/utils/clock';
 import { showPaywall } from '@/utils/paywall';
 import { showToast } from '@/utils/toast';
 
@@ -20,7 +21,7 @@ export function chargedAtOf(cart: Pick<Cart, 'chargedAt' | 'date' | 'items'>): n
 }
 
 /** A compra fechou (passaram 24 h desde o 1.º produto). Com o antigo plano ilimitado, nunca fecha. */
-export function isPurchaseClosed(cart: Pick<Cart, 'chargedAt' | 'date' | 'items'>, access: Access | null, now = Date.now()) {
+export function isPurchaseClosed(cart: Pick<Cart, 'chargedAt' | 'date' | 'items'>, access: Access | null, now = trustedNow()) {
   if (access?.mode === 'unlimited') return false;
   const chargedAt = chargedAtOf(cart);
   return chargedAt !== null && now - chargedAt >= PURCHASE_OPEN_MS;
@@ -36,6 +37,17 @@ async function currentAccess(): Promise<Access> {
   return PremiumService.peekAccess() ?? (await PremiumService.getAccess({ refresh: false }));
 }
 
+/** Antes de uma compra nova, se o servidor não foi consultado há mais disto, confirma primeiro. */
+const STALE_BEFORE_NEW_MS = 6 * 60 * 60 * 1000;
+/** ...mas sem fazer esperar mais do que isto. */
+const STALE_WAIT_MS = 4000;
+
+/** Conta suspensa: mostra o motivo (e confirma no servidor, pode ter sido reactivada). */
+function blockSuspended() {
+  showPaywall('suspended');
+  void PremiumService.getAccess().catch(() => {});
+}
+
 /** Se o saldo acabou, mostra a folha e confirma no servidor em segundo plano (pode ter sido carregado). */
 function blockNoBalance() {
   showPaywall('empty');
@@ -47,7 +59,12 @@ function blockNoBalance() {
  * `if (!(await requireNewPurchase())) return;`
  */
 export async function requireNewPurchase(): Promise<boolean> {
-  if ((await currentAccess()).canStart) return true;
+  const access = await PremiumService.refreshIfStale(STALE_BEFORE_NEW_MS, STALE_WAIT_MS);
+  if (access.suspended) {
+    blockSuspended();
+    return false;
+  }
+  if (access.canStart) return true;
   blockNoBalance();
   return false;
 }
@@ -59,6 +76,10 @@ export async function requireNewPurchase(): Promise<boolean> {
 export async function requireCartEdit(cart: Cart | null | undefined): Promise<boolean> {
   if (!cart) return false;
   const access = await currentAccess();
+  if (access.suspended) {
+    blockSuspended();
+    return false;
+  }
   if (access.mode === 'unlimited') return true;
   if (chargedAtOf(cart) !== null) {
     if (!isPurchaseClosed(cart, access)) return true;
@@ -81,10 +102,11 @@ export async function chargeOnFirstProduct(before: Cart, next: Cart): Promise<Ch
   if (!next.items.length || chargedAtOf(before) !== null) return { status: 'ok', cart: next };
   const { ok, access } = await PremiumService.chargeCart(next.id, next.supermarket);
   if (!ok) {
-    blockNoBalance();
+    if (access.suspended) blockSuspended();
+    else blockNoBalance();
     return { status: 'blocked' };
   }
-  const cart = { ...next, chargedAt: Date.now() };
+  const cart = { ...next, chargedAt: trustedNow() };
   if (access.mode === 'credits') showChargeNotice(access.remaining);
   return { status: 'charged', cart, remaining: access.remaining };
 }

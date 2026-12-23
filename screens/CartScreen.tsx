@@ -2,7 +2,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import {
@@ -30,6 +30,7 @@ import { useTheme, useThemedStyles } from '@/hooks/use-theme';
 import { useVoiceInput } from '@/hooks/use-voice-input';
 import { useAccess } from '@/hooks/use-access';
 import type { CartItem } from '@/utils/carts-storage';
+import { trustedNow } from '@/utils/clock';
 import { formatShortDate, formatTime } from '@/utils/date';
 import { isPurchaseClosed, purchaseClosesAt, requireCartEdit, requireNewPurchase } from '@/utils/purchase';
 import { extractPrice, formatKz, parsePrice, parseSpokenItem, priceToInput } from '@/utils/price';
@@ -68,7 +69,20 @@ export default function CartScreen() {
   const smartRef = useRef<SmartModeHandle>(null);
   const items = cart?.items ?? [];
   const access = useAccess();
-  const closed = cart ? isPurchaseClosed(cart, access) : false;
+  // "Agora" é estado (não uma chamada escondida): o React Compiler guarda os valores calculados
+  // enquanto as entradas não mudam, e a compra tem de fechar às 24 h mesmo com o ecrã aberto.
+  const [now, setNow] = useState(trustedNow);
+  const closed = cart ? isPurchaseClosed(cart, access, Math.max(now, trustedNow())) : false;
+  const suspended = !!access?.suspended;
+  const locked = closed || suspended;
+  const closesAt = cart ? purchaseClosesAt(cart) : null;
+  useEffect(() => {
+    if (!closesAt || closed || access?.mode === 'unlimited') return;
+    const wait = closesAt - trustedNow();
+    if (wait > 2 ** 31 - 1) return;
+    const timer = setTimeout(() => setNow(trustedNow()), Math.max(0, wait) + 500);
+    return () => clearTimeout(timer);
+  }, [closesAt, closed, access?.mode]);
   const requireEditAccess = () => requireCartEdit(cart);
 
   // Adição rápida
@@ -194,7 +208,7 @@ export default function CartScreen() {
   // Abre tudo no mesmo toque (o iPhone só liga microfone, som e voz com um gesto)
   const openSmartMode = () => {
     const editable =
-      !!cart && !closed && (access?.mode === 'unlimited' || items.length > 0 || cart.chargedAt !== undefined || !!access?.canStart);
+      !!cart && !locked && (access?.mode === 'unlimited' || items.length > 0 || cart.chargedAt !== undefined || !!access?.canStart);
     if (editable) {
       smartRef.current?.open();
       return;
@@ -234,7 +248,18 @@ export default function CartScreen() {
 
   const listHeader = (
     <View style={styles.headerContent}>
-      {closed ? (
+      {suspended ? (
+        <View style={styles.closedNotice}>
+          <Ionicons name="ban-outline" size={22} color={theme.colors.danger} />
+          <View style={styles.flex}>
+            <Text style={styles.closedTitle}>Conta suspensa</Text>
+            <Text style={styles.noticeText}>
+              {access?.suspended?.reason ? `Motivo: ${access.suspended.reason}. ` : ''}Podes ver este carrinho, mas não
+              editá-lo.
+            </Text>
+          </View>
+        </View>
+      ) : closed ? (
         <View style={styles.closedNotice}>
           <Ionicons name="lock-closed-outline" size={22} color={theme.colors.primary} />
           <View style={styles.flex}>
@@ -255,10 +280,10 @@ export default function CartScreen() {
         </View>
       ) : null}
 
-      {!closed && quickVoice.available ? <SmartModeButton onPress={openSmartMode} /> : null}
+      {!locked && quickVoice.available ? <SmartModeButton onPress={openSmartMode} /> : null}
 
       {/* Adição rápida: o mais usado no supermercado, sempre à mão */}
-      {!closed ? (
+      {!locked ? (
       <Card>
         <TextField
           placeholder="Produto (ex.: Arroz)"

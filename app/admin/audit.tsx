@@ -36,9 +36,9 @@ interface AuditEntry {
 type FilterTab = 'all' | AuditAction;
 type IconName = ComponentProps<typeof Ionicons>['name'];
 /** Cor só para estado: sucesso/erro; o resto fica na cor de marca ou neutro. */
-type Tone = 'primary' | 'success' | 'danger' | 'neutral';
+export type Tone = 'primary' | 'success' | 'danger' | 'neutral';
 
-const ACTION_META: Record<AuditAction, { label: string; icon: IconName; tone: Tone }> = {
+export const ACTION_META: Record<AuditAction, { label: string; icon: IconName; tone: Tone }> = {
   admin_login: { label: 'Entrada', icon: 'log-in-outline', tone: 'primary' },
   admin_login_failed: { label: 'Entrada falhada', icon: 'alert-circle-outline', tone: 'danger' },
   admin_logout: { label: 'Saída', icon: 'log-out-outline', tone: 'neutral' },
@@ -47,6 +47,8 @@ const ACTION_META: Record<AuditAction, { label: string; icon: IconName; tone: To
   premium_plan_change: { label: 'Alterar plano', icon: 'swap-horizontal-outline', tone: 'primary' },
   premium_transfer: { label: 'Transferir compras', icon: 'phone-portrait-outline', tone: 'primary' },
   credits_adjust: { label: 'Ajustar saldo', icon: 'wallet-outline', tone: 'primary' },
+  user_suspend: { label: 'Suspender conta', icon: 'ban-outline', tone: 'danger' },
+  user_reactivate: { label: 'Reactivar conta', icon: 'checkmark-circle-outline', tone: 'success' },
   payment_approve: { label: 'Aprovar pagamento', icon: 'checkmark-circle', tone: 'success' },
   payment_reject: { label: 'Rejeitar pagamento', icon: 'close-circle', tone: 'danger' },
   user_view: { label: 'Ver utilizador', icon: 'eye-outline', tone: 'neutral' },
@@ -62,11 +64,13 @@ const FILTER_TABS: FilterTab[] = [
   'premium_deactivate',
   'premium_transfer',
   'credits_adjust',
+  'user_suspend',
+  'user_reactivate',
   'admin_login',
   'admin_login_failed',
 ];
 
-const toneColors = (t: Theme, tone: Tone) =>
+export const toneColors = (t: Theme, tone: Tone) =>
   ({
     primary: [t.colors.primarySoft, t.colors.primary],
     success: [t.colors.successSoft, t.colors.success],

@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { Href } from 'expo-router';
+import { useLocalSearchParams, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 
@@ -41,7 +41,9 @@ export default function ContactScreen() {
   const styles = useThemedStyles(makeStyles);
   const [userId, setUserId] = useState('');
   const [whatsappNumber, setWhatsappNumber] = useState('');
-  const [subject, setSubject] = useState('');
+  // ?assunto=transferir: vem de "Tens compras noutro telemóvel?"
+  const { assunto } = useLocalSearchParams<{ assunto?: string }>();
+  const [subject, setSubject] = useState(assunto === 'transferir' ? SUBJECTS[0].value : '');
   const [message, setMessage] = useState('');
   const [errors, setErrors] = useState<Errors>({});
   const [isSending, setIsSending] = useState(false);
