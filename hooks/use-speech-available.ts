@@ -1,4 +1,4 @@
-import { ExpoSpeechRecognitionModule } from 'expo-speech-recognition';
+import { ExpoSpeechRecognitionModule } from '@/services/speech-recognition';
 import { useSyncExternalStore } from 'react';
 
 let cached: boolean | undefined;
