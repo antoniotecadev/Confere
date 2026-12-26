@@ -309,7 +309,7 @@ export default function AdminUsersScreen() {
       return;
     }
 
-    // O telefone novo já abriu a app com internet? (fica registado o início do teste grátis)
+    // O telefone novo já tem ficha? (só tem depois da 1.ª compra; antes disso é normal não ter)
     let known = true;
     try {
       const [user, userPayments] = await Promise.all([
@@ -335,7 +335,7 @@ export default function AdminUsersScreen() {
       `O telefone novo recebe ${what}. O antigo fica sem nada.` +
       (known
         ? ''
-        : '\n\nAtenção: este ID nunca apareceu no Confere. Confirma com o cliente que está bem escrito.');
+        : '\n\nEste ID ainda não tem ficha: é normal se o telefone novo ainda não fez nenhuma compra. Confirma com o cliente que está bem escrito (copiado de «As minhas compras»).');
     Alert.alert('Transferir para o telefone novo?', message, [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Transferir', onPress: () => void runTransfer(fromId, toId) },
@@ -504,7 +504,7 @@ export default function AdminUsersScreen() {
 
             {client ? (
               <>
-                <ListItem icon="sparkles-outline" title="Primeira vez" trailing={when(client.createdAt)} divider />
+                <ListItem icon="sparkles-outline" title="Começou a usar" trailing={when(client.createdAt)} divider />
                 <ListItem
                   icon="eye-outline"
                   title="Visto pela última vez"
@@ -518,7 +518,7 @@ export default function AdminUsersScreen() {
             <ListItem
               icon="wallet-outline"
               title="Saldo de compras"
-              subtitle={userData.remaining === null ? `Ainda não abriu a app com internet: começa com ${FREE_PURCHASES} grátis` : undefined}
+              subtitle={userData.remaining === null ? `Ainda não enviou nenhuma compra: começa com ${FREE_PURCHASES} grátis` : undefined}
               trailing={<Text style={styles.strongValue}>{balance}</Text>}
               divider
             />

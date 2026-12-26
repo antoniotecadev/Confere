@@ -26,7 +26,7 @@ export interface AdminUserData {
   expiresAt: number | null;
   paymentMethod: string | null;
   updatedAt: number | null;
-  /** Saldo de compras; null = ainda não abriu a app com internet (vai começar com as grátis). */
+  /** Saldo de compras; null = ainda não enviou nenhuma compra (vai começar com as grátis). */
   remaining: number | null;
   /** Carregadas, pago, visto, suspensão (o mesmo que a lista de clientes). */
   client: ClientRow;

@@ -45,7 +45,7 @@ export const CLIENT_FILTERS: { value: ClientFilter; label: string }[] = [
 
 export interface ClientRow {
   userId: string;
-  /** null = ainda não abriu a app com internet (começa com as grátis). */
+  /** null = ainda não enviou nenhuma compra (começa com as grátis). */
   remaining: number | null;
   /** Compras carregadas por pagamentos aprovados. */
   loaded: number;

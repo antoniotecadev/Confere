@@ -37,7 +37,7 @@ function indicatorTiles(i: AdminIndicators): {
     { key: 'pending', value: String(i.pending), label: 'Pagamentos pendentes', icon: 'time-outline', tone: i.pending ? 'warning' : undefined, route: '/admin/payments' },
     { key: 'adjusted', value: String(i.monthAdjusted), label: 'Carregados com ajuste este mês', icon: 'git-compare-outline', route: '/admin/audit' },
     { key: 'bought', value: String(i.boughtThisWeek), label: 'Clientes que fizeram compras esta semana', icon: 'cart-outline', route: '/admin/clients?filtro=all' },
-    { key: 'new', value: String(i.newThisWeek), label: 'Clientes novos esta semana', icon: 'person-add-outline', route: '/admin/clients?filtro=all' },
+    { key: 'new', value: String(i.newThisWeek), label: 'Começaram a usar esta semana', icon: 'person-add-outline', route: '/admin/clients?filtro=all' },
     { key: 'low', value: String(i.low), label: `Saldo baixo (${LOW_BALANCE} ou menos)`, icon: 'battery-half-outline', tone: i.low ? 'warning' : undefined, route: '/admin/clients?filtro=low' },
     { key: 'empty', value: String(i.empty), label: 'Sem saldo', icon: 'battery-dead-outline', route: '/admin/clients?filtro=empty' },
     { key: 'suspended', value: String(i.suspended), label: 'Contas suspensas', icon: 'ban-outline', tone: i.suspended ? 'danger' : undefined, route: '/admin/clients?filtro=suspended' },

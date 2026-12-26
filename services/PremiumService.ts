@@ -241,7 +241,9 @@ class PremiumServiceClass {
         const status = await withTimeout(this.fetchStatus(), FIREBASE_TIMEOUT_MS, 'saldo de compras');
         await writeJson(STATUS_KEY, status);
         await withTimeout(this.flush(), FIREBASE_TIMEOUT_MS * 2, 'enviar compras gastas');
-        void this.markSeen();
+        // "Visto" só para quem já tem ficha (começou uma compra, tem plano antigo ou pagou)
+        const after = await this.localStatus();
+        if (after.remaining !== null || after.unlimitedUntil !== null || after.lastPayment !== null) void this.markSeen();
       } catch (error) {
         console.warn('[Compras] Não foi possível confirmar no servidor; a usar os dados do telemóvel.', error);
       }
@@ -340,7 +342,8 @@ class PremiumServiceClass {
 
   /**
    * Envia ao servidor as compras gastas no telemóvel. Cada uma desconta 1 no saldo e fica
-   * registada em `usage`, na mesma escrita. Da primeira vez cria o saldo com as compras grátis.
+   * registada em `usage`, na mesma escrita. A ficha (o saldo com as compras grátis) só é criada
+   * quando há a 1.ª compra para enviar: quem abre a app só para ver não aparece no painel.
    */
   private flush(): Promise<void> {
     this.flushing ??= this.flushNow().finally(() => {
@@ -364,8 +367,9 @@ class PremiumServiceClass {
       return FREE_PURCHASES;
     };
 
-    let remaining = await readRemaining();
     let pending = await this.pendingUsage();
+    if (!pending.length && typeof (await get(remainingRef)).val() !== 'number') return;
+    let remaining = await readRemaining();
     for (const usage of [...pending]) {
       const usagePath = `usage/${userId}/${usage.cartId}`;
       if (!(await get(ref(database, usagePath))).exists()) {
