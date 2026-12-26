@@ -6,14 +6,15 @@
 
 *Porque cada Kwanza conta, e a matemática não falha!*
 
-[![React Native](https://img.shields.io/badge/React%20Native-0.74-61DAFB?logo=react)](https://reactnative.dev/)
-[![Expo](https://img.shields.io/badge/Expo-SDK%2052-000020?logo=expo)](https://expo.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.3-3178C6?logo=typescript)](https://www.typescriptlang.org/)
+[![React Native](https://img.shields.io/badge/React%20Native-0.88-61DAFB?logo=react)](https://reactnative.dev/)
+[![Expo](https://img.shields.io/badge/Expo-SDK%2058-000020?logo=expo)](https://expo.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript)](https://www.typescriptlang.org/)
+[![PWA](https://img.shields.io/badge/PWA-confere.expo.app-5A0FC8?logo=pwa)](https://confere.expo.app)
 <!-- [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE) -->
 
 ---
 
-🌐 **[Visita a Landing Page Oficial](https://confere-landing-page.vercel.app/)** | 📱 **[Baixa na Play Store](#)** (em breve)
+📲 **[Abre o Confere no browser (PWA)](https://confere.expo.app)** | 🌐 **[Landing Page Oficial](https://confere-landing-page.vercel.app/)** | 🧪 **[Testar no Expo Go](#-testar-no-expo-go)** | 📱 **[Play Store](#)** (em breve)
 
 </div>
 
@@ -38,6 +39,42 @@ Aquele momento em que olhas para o talão e pensas: *"Espera aí... eu calculei 
 ### ✅ A Nossa Solução
 
 **Confere** coloca o poder de volta nas tuas mãos! Conferência automática, inteligente e sem stress.
+
+---
+
+## 📲 Experimentar agora
+
+### 🌐 Versão web (PWA): **[confere.expo.app](https://confere.expo.app)**
+
+Funciona no browser do telemóvel, sem loja de aplicações. Depois de instalada no ecrã principal, abre como uma app e funciona sem internet.
+
+| Telemóvel | Como instalar |
+|---|---|
+| **Android (Chrome)** | Abre [confere.expo.app](https://confere.expo.app) → menu **⋮** → **Instalar app** (ou **Adicionar ao ecrã principal**) |
+| **iPhone / iPad (Safari)** | Abre [confere.expo.app](https://confere.expo.app) no **Safari** → botão **Partilhar** → **Adicionar ao ecrã principal** |
+
+- O primeiro ecrã explica a instalação passo a passo para o telemóvel de cada pessoa.
+- No iPhone, as compras carregadas no Safari ficam no Safari: instala primeiro e usa sempre a app do ecrã principal (se já carregaste, pede a transferência em **Ajuda e contacto**).
+- A câmara de etiquetas descarrega ~10 MB da primeira vez e depois lê sem internet. O microfone do Confere precisa de internet; sem internet usa o microfone do teclado.
+
+### 🧪 Testar no Expo Go
+
+Para testar a app nativa sem instalar nenhum build:
+
+<p align="center">
+  <img src="docs/expo-go-qr.svg" width="220" alt="QR code para abrir o Confere no Expo Go" />
+</p>
+
+1. Instala ou actualiza o **Expo Go** ([Android](https://play.google.com/store/apps/details?id=host.exp.exponent) · [iPhone](https://apps.apple.com/app/expo-go/id982107779)). Tem de ser a versão do **SDK 58**.
+2. Lê o QR code:
+   - **Android:** com o leitor dentro do Expo Go;
+   - **iPhone:** com a câmara.
+3. Se o QR não abrir, abre no telemóvel este endereço:
+   `exp://u.expo.dev/affbe6e4-fe21-440a-89bd-0dac3e1e0fb5?runtime-version=exposdk%3A58.0.0&channel-name=expo-go`
+
+> **No Expo Go não há:** microfone (voz), câmara de etiquetas (ML Kit) e, sobretudo no Android, notificações push: estes módulos nativos não vêm com o Expo Go, por isso os botões não aparecem. O resto da app é igual e usa o mesmo servidor da produção.
+
+QR sempre actualizado: [qr.expo.dev](https://qr.expo.dev/eas-update?projectId=affbe6e4-fe21-440a-89bd-0dac3e1e0fb5&runtimeVersion=exposdk:58.0.0&channel=expo-go) (gerado pela Expo para o canal `expo-go`).
 
 ---
 
@@ -172,9 +209,9 @@ Confere/
 ### 🔧 **Stack Tecnológico**
 
 #### **Core**
-- **React Native 0.74**: Framework principal
-- **Expo SDK 52**: Plataforma de desenvolvimento
-- **TypeScript 5.3**: Type safety e IntelliSense
+- **React Native 0.88** (React 19.3, React Compiler): Framework principal
+- **Expo SDK 58**: Plataforma de desenvolvimento
+- **TypeScript 6.0**: Type safety e IntelliSense
 - **Expo Router**: Navegação file-based moderna
 
 #### **Storage & Persistência**
@@ -202,78 +239,61 @@ Confere/
 
 ---
 
-<!-- 
-## 🚀 Começar a Usar
+## ⚙️ Configurar o projecto
 
-### 📋 **Pré-requisitos**
+### 📋 Pré-requisitos
 
-- **Node.js** 18+ instalado
-- **npm** ou **yarn**
-- **Expo Go** app (iOS/Android) OU emulador configurado
+- **Node.js 22** e **npm**
+- Conta **Expo** (`npx eas-cli login`) para publicar a web, updates e builds
+- Acesso ao projecto **Firebase** `confere-angola` (Realtime Database) e à conta **Cloudflare** do Worker, se fores mexer no servidor
 
-### 📥 **Instalação**
+### 📥 Instalação
 
 ```bash
-# Clone o repositório
-git clone https://github.com/yourusername/Confere.git
+git clone https://github.com/antoniotecadev/Confere.git
 cd Confere
-
-# Instala dependências
 npm install
-
-# Inicia o servidor de desenvolvimento
-npx expo start
 ```
 
-### 📱 **Executar no Dispositivo**
+### ▶️ Correr em desenvolvimento
 
-#### **Opção 1: Expo Go (Recomendado para Desenvolvimento)**
+| O quê | Comando |
+|---|---|
+| Web (gera também os ficheiros do OCR do browser) | `npm run web` |
+| Telemóvel com **Expo Go** (sem voz nem OCR) | `npx expo start --go` e ler o QR do terminal |
+| Telemóvel com **development build** (tudo) | `npx expo start` (o projecto tem `expo-dev-client`) |
+| Build local Android / iOS | `npm run android` / `npm run ios` |
 
-1. Instala **Expo Go** na Play Store (Android) ou App Store (iOS)
-2. Executa `npx expo start`
-3. Scannea o QR code com a câmera (iOS) ou app Expo Go (Android)
-
-#### **Opção 2: Emulador**
-
-**Android:**
-```bash
-npx expo start --android
-```
-
-**iOS (apenas macOS):**
-```bash
-npx expo start --ios
-```
-
-### 🎵 **Configurar Sons**
-
-Adiciona os ficheiros de áudio necessários:
+### ✅ Verificações antes de publicar
 
 ```bash
-# Cria directório de sons
-mkdir -p assets/sounds
-
-# Adiciona teus ficheiros MP3:
-# - assets/sounds/positive.mp3  (som de sucesso)
-# - assets/sounds/negative.mp3  (som de alerta)
+npx tsc --noEmit -p .   # tipos
+npm run lint            # ESLint
+npm run build:web       # export web + compatibilidade com Safari antigo + service worker
 ```
 
-### 🏪 **Configurar Logos de Supermercados**
+### 🚀 Publicar
 
-Adiciona logos dos supermercados (opcional mas recomendado):
+| O quê | Comando |
+|---|---|
+| Web: pré-visualização (link `confere--xxxx.expo.app`) | `npm run deploy:web` |
+| Web: produção ([confere.expo.app](https://confere.expo.app)) | `npm run deploy:web:prod` |
+| Update para o **Expo Go** (canal `expo-go`) | `EXPO_GO_UPDATE=1 npx eas-cli update --channel expo-go --environment preview --platform all --message "..."` (Git Bash) |
+| Build nativo de teste (APK) | `npx eas-cli build --profile preview --platform android` |
+| Build para as lojas | `npx eas-cli build --profile production --platform all` |
 
-```bash
-mkdir -p assets/images/supermarkets
+- O update do Expo Go usa a versão de runtime `exposdk:58.0.0` (ver `app.config.js`); os builds nativos usam `appVersion` e nunca o recebem.
+- Com pouca memória livre, o export pode falhar: exporta antes com `--max-workers 1` e publica com `--skip-bundler --input-dir <pasta>`.
 
-# Adiciona logos (PNG ou JPG, ~200x200px recomendado):
-# - shoprite.png
-# - kero.png
-# - candando.png
-# - maxi.png
-# - nosso_super.png
-# ... (edita utils/supermarkets.ts para adicionar mais)
-```
--->
+### 🔥 Firebase (Realtime Database)
+
+- A configuração do cliente está em `config/firebaseConfig.ts`.
+- As regras estão em `firebase/database.rules.json`: depois de as mudar, publica-as na consola do Firebase (**Realtime Database → Regras**).
+- **Admins:** cria o utilizador em **Authentication** (email e palavra-passe, só na consola) e marca `admins/<uid>: true` na base de dados. O painel fica em [`/admin/login`](https://confere.expo.app/admin/login).
+
+### ☁️ Worker (notificações web e comprovativos)
+
+O Cloudflare Worker `confere-push` está em `workers/push/` (Web Push, comprovativos e avisos ao admin, com D1). Instruções de configuração e deploy em [`workers/push/README.md`](workers/push/README.md).
 
 ---
 
